@@ -60,6 +60,20 @@ def test_ac2_sales_can_change_own_record_but_gets_403_for_someone_elses(client, 
     assert db_session.get(Interaction, own.id).subject == "sales edited own"
 
 
+def test_ac2_owner_can_delete_own_record_but_not_someone_elses(client, db_session):
+    other = insert_interaction(db_session, owner=OTHER_USER)
+    response = client.delete(f"{PREFIX}/{other.id}", headers=headers_for("sales"))
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "owner_only"
+    db_session.expire_all()
+    assert db_session.get(Interaction, other.id).deleted_at is None
+
+    own = insert_interaction(db_session, owner=USERS["sales"])
+    assert client.delete(f"{PREFIX}/{own.id}", headers=headers_for("sales")).status_code == 204
+    db_session.expire_all()
+    assert db_session.get(Interaction, own.id).deleted_at is not None
+
+
 def test_ac2_account_manager_same_rule(client, db_session):
     other = insert_interaction(db_session, owner=OTHER_USER)
     assert (

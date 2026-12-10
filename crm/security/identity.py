@@ -6,7 +6,7 @@ Trusted headers (injected by the platform gateway):
 * X-User-Id        - caller UUID
 * X-Org-Id         - organisation UUID
 * X-Roles          - comma separated role codes
-* X-Sites          - comma separated site UUIDs, or * for every site
+* X-Sites          - comma separated site UUIDs; "*" is only accepted for org_admin
 
 Machine callers use a separate credential:
 
@@ -105,10 +105,13 @@ def parse_user_principal(
         canonical_role(token) for token in (roles or "").split(",") if token.strip()
     )
     site_ids, all_sites = _parse_sites(sites)
-    # org_admin is explicitly exempt from site scope; every other role only sees
-    # the sites IAM listed (an explicit "*" is treated as an all-sites grant).
+    # org_admin is explicitly exempt from site scope. Every other role only sees
+    # the sites IAM listed; a literal "*" would be an all-sites grant, so it is
+    # refused unless the caller is org_admin.
     if ROLE_ORG_ADMIN in role_values:
         all_sites = True
+    elif all_sites:
+        raise Unauthenticated(f"{HEADER_SITES} '*' is only valid for org_admin")
     return Principal(
         user_id=_parse_uuid(user_id, HEADER_USER_ID),
         org_id=_parse_uuid(org_id, HEADER_ORG_ID),

@@ -206,3 +206,13 @@ def test_sales_with_two_sites_sees_both_but_not_b1(client, db_session):
         str(SITE_A1),
         str(SITE_A2),
     }
+
+
+def test_wildcard_site_grant_is_only_valid_for_org_admin(client):
+    response = client.get(PREFIX, headers=headers_for("sales", sites="*"))
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthenticated"
+    assert "org_admin" in response.json()["error"]["message"]
+
+    response = client.get(PREFIX, headers=headers_for("org_admin", sites="*"))
+    assert response.status_code == 200
