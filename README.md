@@ -135,7 +135,7 @@ export INTERACTION_TEST_DATABASE_URL='postgresql+psycopg://postgres@127.0.0.1:54
 python -m pytest -q
 ```
 
-最近一次本机结果：`180 passed`（PostgreSQL 16.4，schema `crm_int`）。原始输出、两轮独立运行日志与匿名 codeload 解包重跑见 [`docs/checks/`](docs/checks/)；本轮离线端到端复验见 `docs/checks/26-offline-e2e.log` 与 `docs/checks/27-offline-e2e-clean-clone.log`。
+最近一次本机结果：`180 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出、两轮独立运行日志与匿名 codeload 解包重跑见 [`docs/checks/`](docs/checks/)；本轮离线端到端复验见 `docs/checks/26-offline-e2e.log` 与 `docs/checks/27-offline-e2e-clean-clone.log`。
 
 覆盖重点：
 
