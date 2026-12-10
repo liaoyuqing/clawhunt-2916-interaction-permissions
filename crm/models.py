@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -16,6 +17,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+# PostgreSQL keeps the real JSONB columns (the Alembic migration writes JSONB),
+# while SQLite - used by the offline end-to-end check - compiles the same column
+# as its native JSON type. The variant is a type mapping only: the migration
+# files are untouched, so production DDL does not change.
+JSONType = JSON().with_variant(JSONB, "postgresql")
 
 from crm.constants import DB_SCHEMA, INTERACTION_KINDS
 
@@ -77,8 +84,8 @@ class InteractionRevision(Base):
     action: Mapped[str] = mapped_column(String(32), nullable=False)
     actor_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     actor_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="user")
-    changed_fields: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
-    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    changed_fields: Mapped[list[str]] = mapped_column(JSONType, nullable=False, default=list)
+    snapshot: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)

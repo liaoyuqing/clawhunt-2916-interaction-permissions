@@ -2,9 +2,13 @@
 
 Every case starts from an IAM stub that issues ORG_A / SITE_A1 + SITE_A2 to the
 role, then sends a gateway declaration. A declaration can only shrink the
-result: naming a site IAM never issued - another organisation's site, an
-malformed identifier, a wildcard, an empty list for a site-bound caller - is
-rejected before the request reaches the database.
+result. Naming a site IAM never issued - another organisation's site, a
+malformed identifier, a wildcard - is a claim of authority the caller does not
+hold, so it is rejected with 403 site_out_of_scope before the request reaches
+the database. An empty declaration is not such a claim: it is a bounded
+narrowing to "no sites", so the scope becomes empty and the ordinary scope
+rules answer instead - reads give 200 with zero rows, detail and history give
+404 interaction_not_found.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import pytest
 
 from crm.security.identity import Principal, SiteGrant, resolve_site_scope
 from tests.helpers import (
+    CONTACT_1,
     ORG_A,
     ORG_B,
     SITE_A1,
@@ -94,12 +99,43 @@ def test_declaration_outside_the_grant_is_403(client, db_session, declared):
     assert response.json()["error"]["details"]["header"] == "X-Sites"
 
 
-def test_empty_declaration_cannot_blank_a_site_bound_caller(client, db_session):
+@pytest.mark.parametrize("declared", ["", " , ", ",,,"])
+def test_empty_declaration_reads_as_an_empty_page_not_a_403(client, db_session, declared):
+    """No site access is an empty result set, not a permission error."""
+
     insert_interaction(db_session, site=SITE_A1)
-    for declared in ("", " , ", ",,,"):
-        response = client.get(PREFIX, headers=_headers("sales", declared))
-        assert response.status_code == 403
-        assert response.json()["error"]["code"] == "site_out_of_scope"
+    insert_interaction(db_session, site=SITE_A2)
+    response = client.get(PREFIX, headers=_headers("sales", declared))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 0
+    assert body["items"] == []
+
+
+@pytest.mark.parametrize("declared", ["", " , "])
+def test_empty_declaration_empties_every_read_surface(client, db_session, declared):
+    insert_interaction(db_session, site=SITE_A1)
+    headers = _headers("sales", declared)
+    for path in (
+        PREFIX,
+        f"{PREFIX}/search?q=call",
+        f"{PREFIX}/timeline?contact_id={CONTACT_1}",
+        f"{PREFIX}/duplicates",
+    ):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200, path
+        body = response.json()
+        assert body.get("total", 0) == 0, path
+        assert body.get("items", body.get("groups", [])) == [], path
+
+
+def test_empty_declaration_makes_detail_and_history_404_not_403(client, db_session):
+    record = insert_interaction(db_session, site=SITE_A1)
+    headers = _headers("sales", "")
+    for path in (f"{PREFIX}/{record.id}", f"{PREFIX}/{record.id}/history"):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 404, path
+        assert response.json()["error"]["code"] == "interaction_not_found", path
 
 
 def test_over_long_declaration_is_rejected_beyond_the_grant(client, db_session):

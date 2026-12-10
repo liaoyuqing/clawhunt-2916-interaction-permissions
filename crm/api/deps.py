@@ -132,9 +132,14 @@ def _narrowed_site_scope(
     """Apply the gateway-declared sites as an upper bound on the IAM grant.
 
     X-Sites is never a scope source: it is only an upper bound on the IAM grant.
-    A site IAM never issued for (user, org) is 403; an empty declaration is 403
-    for a site-bound caller; the effective scope is the declared subset, so the
-    header can shrink the grant but never widen it.
+    A site IAM never issued for (user, org) is 403 site_out_of_scope, because
+    that is a claim of authority the caller does not hold. An empty declaration
+    is not such a claim: it is a bounded narrowing to "no sites", so the
+    effective site set becomes empty and the normal scope rules take over -
+    list, search, timeline, duplicates and statistics answer 200 with zero rows,
+    while detail and history answer 404 interaction_not_found. A 403 therefore
+    survives in exactly two places: the role lacks the endpoint permission, and
+    a write explicitly names a site outside the scope.
     """
 
     outside = declared - principal.granted_sites
@@ -144,15 +149,9 @@ def _narrowed_site_scope(
             code="site_out_of_scope",
             details={"header": HEADER_SITES},
         )
-    if not declared:
-        if principal.site_ids and not principal.all_sites:
-            raise Forbidden(
-                f"{HEADER_SITES} narrows the IAM grant to an empty site list",
-                code="site_out_of_scope",
-                details={"header": HEADER_SITES},
-            )
-        return principal
     if principal.all_sites:
+        if not declared:
+            return principal
         return replace(principal, site_ids=declared, all_sites=False)
     return replace(principal, site_ids=declared)
 

@@ -11,7 +11,7 @@
 | 身份适配 | [`crm/security/identity.py`](crm/security/identity.py)：网关注入的 `X-User-*` 头（必须带 `X-Gateway-Token`），或 `X-Service-*` 机器身份；两者同时出现按 401 拒绝。两个密钥都用 `hmac.compare_digest` 常数时间比较 |
 | 审计 | 创建、更新、删除、批量、合并都写入 `crm_int.interaction_revision`，保留变更字段与快照 |
 | 数据库 | PostgreSQL 16，Alembic 迁移，隔离 schema `crm_int` |
-| 测试 | 175 个用例：77 个矩阵组合 + 13 个场景 + 范围/归属/批量/合并/身份/X-Sites 上界等边界用例；真连 PostgreSQL 16 运行。另有不连库的离线自检 `scripts/selfcheck_offline.py`（47 项） |
+| 测试 | 180 个用例：77 个矩阵组合 + 13 个场景 + 范围/归属/批量/合并/身份/X-Sites 上界/空站点集合等边界用例；真连 PostgreSQL 16 运行。另有两个不连库的脚本：`scripts/offline_e2e.py`（264 项断言，含 77 组合的端到端 HTTP 复验）与 `scripts/selfcheck_offline.py`（47 项静态自检） |
 
 ## 角色与权限
 
@@ -32,11 +32,12 @@
 1. 场地范围的唯一来源是服务端 IAM 桩 `iam_site_grants()` + `resolve_site_scope()`：按 `(user_id, org_id)` 查授权，**不读任何请求头**。
 2. 有效范围：`org_admin` → 组织内全部场地（`all_sites=True`）；有授权 → 授权列表；无授权（含授权属于其他组织）→ 空集合。
 3. 所有查询先限定 `org_id` 与 `deleted_at IS NULL`；非 `all_sites` 再限定 `site_id IN (有效场地集合)`，集合为空时编译为 `false()`，宁可全部隐藏也不放开。
-4. `X-Sites` 只是网关声明的作用范围**上界**，只能收窄、不能放大：声明的场地必须是 IAM 已授权给该用户且属于调用组织的场地，否则 403 `site_out_of_scope`；对受场地约束的调用方给空列表同样 403；`*` 与任何非 UUID 都是 403，不再有“仅管理员可用通配符”这一路径。`org_admin` 不带 `X-Sites` 或带空值仍是全组织；带具体场地则被收窄到该场地。
-5. 范围外记录、跨组织记录、已删除记录、随机 UUID 均返回同一个 404 载荷（`interaction_not_found`），不区分“无权限”与“不存在”。
-6. 显式用 `site_id` 查询范围外场地、或向范围外场地写入，返回 403 `site_out_of_scope`，而不是空列表或静默成功。
-7. 关键字检索先套用同一范围查询，再匹配 `subject` / `minutes`；因此范围外记录及其 `snippet` 不会出现在结果中。
-8. 机器身份 `service` 不能走任何用户读取/写入路由，`apply_interaction_scope` 自身也会拒绝 service Principal，防止漏挂依赖时越权。
+4. `X-Sites` 只是网关声明的作用范围**上界**，只能收窄、不能放大：声明的场地必须是 IAM 已授权给该用户且属于调用组织的场地，否则 403 `site_out_of_scope`（这是“声明了没下发的权限”，属于越权声明）；`*` 与任何非 UUID 都是 403，不再有“仅管理员可用通配符”这一路径。`org_admin` 不带 `X-Sites` 或带空值仍是全组织；带具体场地则被收窄到该场地。
+5. **空站点集合不是权限错误**。受场地约束的调用方把 `X-Sites` 声明为空（或 IAM 对该 `(user_id, org_id)` 没有授权）时，有效站点集合为空，此时按普通数据范围规则回答：列表 / 检索 / 时间线 / 重复分组 / 统计 → **200 + 0 条**；详情 / 历史 → **404 `interaction_not_found`**。403 只剩两种情况：角色本身没有该接口权限（如 `finance`），以及写入/过滤时显式指定了越权场地。
+6. 范围外记录、跨组织记录、已删除记录、随机 UUID 均返回同一个 404 载荷（`interaction_not_found`），不区分“无权限”与“不存在”。
+7. 显式用 `site_id` 查询范围外场地、或向范围外场地写入，返回 403 `site_out_of_scope`，而不是空列表或静默成功。
+8. 关键字检索先套用同一范围查询，再匹配 `subject` / `minutes`；因此范围外记录及其 `snippet` 不会出现在结果中。
+9. 机器身份 `service` 不能走任何用户读取/写入路由，`apply_interaction_scope` 自身也会拒绝 service Principal，防止漏挂依赖时越权。
 
 ## 接口
 
@@ -117,15 +118,24 @@ curl -s http://127.0.0.1:8000/api/v1/interactions \
 
 ## 测试
 
-测试需要一个可清空的 PostgreSQL 16 数据库。`tests/conftest.py` 每次会话删除并重建 schema `crm_int`（同时清理 `public.alembic_version`，避免第二次运行误判迁移已到 head），再执行 `alembic upgrade head`。
+两条命令，第一条零外部依赖，第二条需要 PostgreSQL 16：
 
 ```bash
-export INTERACTION_TEST_DATABASE_URL='postgresql+psycopg://USER@HOST:5432/TEST_DATABASE'
-export PGPASSWORD='<from your secret manager>'
-.venv/Scripts/python -m pytest -q
+python scripts/offline_e2e.py    # 零外部依赖：内存 SQLite + 真实 FastAPI app + TestClient
+python -m pytest -q              # 需要 PostgreSQL 16，见下
 ```
 
-最近一次本机结果：`175 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出、两轮独立运行日志与匿名 codeload 解包重跑见 [`docs/checks/`](docs/checks/)。
+`scripts/offline_e2e.py` 用内存 SQLite（`StaticPool` 保持单一连接）建表、挂上真实 `crm.main:app`，通过 starlette `TestClient` 走完整 HTTP 栈：77 个角色×接口组合逐一比对 YAML 期望状态码，再跑归属（AC2）、`finance` 全 403（AC4）、检索范围与 snippet（AC3）、批量仅 service、合并仅 `org_admin`/`ops_manager`、`org_admin` 不受场地限制、空站点集合语义等场景，末行打印 `OFFLINE E2E OK (264 checks, 77 role-endpoint combos)`。模型层的 JSONB 列用 `JSON().with_variant(JSONB, "postgresql")` 做方言自适应，因此 SQLite 能建同样的表，而生产 DDL 与 Alembic 迁移不变。
+
+pytest 需要一个可清空的 PostgreSQL 16 数据库。`tests/conftest.py` 每次会话删除并重建 schema `crm_int`（同时清理 `public.alembic_version`，避免第二次运行误判迁移已到 head），再执行 `alembic upgrade head`。仓库自带 `docker compose` 片段可一条命令起库：
+
+```bash
+docker compose up -d --wait postgres
+export INTERACTION_TEST_DATABASE_URL='postgresql+psycopg://postgres@127.0.0.1:5432/postgres'
+python -m pytest -q
+```
+
+最近一次本机结果：`180 passed`（PostgreSQL 16.4，schema `crm_int`）。原始输出、两轮独立运行日志与匿名 codeload 解包重跑见 [`docs/checks/`](docs/checks/)；本轮离线端到端复验见 `docs/checks/26-offline-e2e.log` 与 `docs/checks/27-offline-e2e-clean-clone.log`。
 
 覆盖重点：
 
@@ -136,9 +146,10 @@ export PGPASSWORD='<from your secret manager>'
 * `org_admin` 不受场地限制；`service` 只能批量写；`viewer` 只读；跨组织/不存在返回同构 404。
 * 安全回归：带合法用户头但缺 `X-Gateway-Token` → 401；默认模式不接受头部身份；`APP_ENV=production` + `dev` 启动失败。
 * 常数时间比较：用记录型 `hmac.compare_digest` 桩证明前缀不同、后缀不同、等长首尾不同、全不同长度的令牌都只经过一次比较并产出同一条 `invalid gateway token`；缺失头在比较前即 401。
-* `X-Sites` 上界：`tests/test_sites_upper_bound.py` 参数化覆盖 2 个合法收窄、7 个越界声明（跨组织场地、混入合法场地的越界、`*`、纯文本、非 UUID、未授权的随机场地、形式合法但未下发）、4 个空声明、200 条超长声明，以及跨组织调用方与 service 身份。
+* `X-Sites` 上界：`tests/test_sites_upper_bound.py` 参数化覆盖 2 个合法收窄、7 个越界声明（跨组织场地、混入合法场地的越界、`*`、纯文本、非 UUID、未授权的随机场地、形式合法但未下发）、200 条超长声明，以及跨组织调用方与 service 身份。
+* 空站点集合语义：3 个空声明（`""`、`" , "`、`",,,"`）对读路径返回 200 + 0 条，详情与历史返回 404 `interaction_not_found`；受场地约束角色不会因为“没有场地”被升级成 403。
 
-不依赖数据库的离线自检（解析矩阵、编译 scope SQL、校验身份/令牌失败关闭）：
+不依赖数据库的静态自检（解析矩阵、编译 scope SQL、校验身份/令牌失败关闭）：
 
 ```bash
 python scripts/selfcheck_offline.py
@@ -157,8 +168,8 @@ crm/
   models.py            # Interaction / InteractionRevision
   main.py              # 应用、错误信封、request-id
 alembic/               # 迁移
-tests/                 # 175 个用例
-scripts/               # selfcheck_offline.py（不连库、不联网）
+tests/                 # 180 个用例
+scripts/               # offline_e2e.py（SQLite 端到端）/ selfcheck_offline.py（静态自检），均不连库、不联网
 docs/checks/           # 原始运行日志
 ```
 
