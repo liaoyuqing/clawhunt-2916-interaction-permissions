@@ -1,0 +1,154 @@
+# 互动记录权限与场地范围（合成数据样例）
+
+会员空间平台（CRM）互动记录模块的权限矩阵、场地数据范围与审计切片。服务只使用虚构数据，不包含任何真实客户、联系人、公司或生产凭据。
+
+## 交付内容
+
+| 能力 | 实现 |
+| --- | --- |
+| 权限矩阵 | [`crm/permissions/matrix/interaction.yaml`](crm/permissions/matrix/interaction.yaml)：7 个角色 × 11 个接口逐项期望状态码，另有 13 个跨角色场景 |
+| 数据范围 | [`crm/security/scopes.py`](crm/security/scopes.py) 的 `apply_interaction_scope(query, user)`，接入详情 / 列表 / 检索 / 时间线 / 重复分组 / 历史 / 更新 / 删除 / 合并 |
+| 身份适配 | [`crm/security/identity.py`](crm/security/identity.py)：网关注入的 `X-User-*` 头，或 `X-Service-*` 机器身份；两者同时出现按 401 拒绝 |
+| 审计 | 创建、更新、删除、批量、合并都写入 `crm_int.interaction_revision`，保留变更字段与快照 |
+| 数据库 | PostgreSQL 16，Alembic 迁移，隔离 schema `crm_int` |
+| 测试 | 141 个用例：77 个矩阵组合 + 13 个场景 + 排障/边界用例；真连 PostgreSQL 16 运行 |
+
+## 角色与权限
+
+| 角色 | read | write | manage | merge | bulk_write | 场地范围 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `org_admin` | ✓ | ✓ | ✓ | ✓ | — | 全组织，不受场地限制 |
+| `ops_manager` | ✓ | ✓ | ✓ | ✓ | — | 组织内本人场地 |
+| `account_manager` | ✓ | ✓ | — | — | — | 组织内本人场地 |
+| `sales` | ✓ | ✓ | — | — | — | 组织内本人场地 |
+| `finance` | — | — | — | — | — | 无互动记录权限，所有接口 403 |
+| `viewer` | ✓ | — | — | — | — | 组织内本人场地，只读 |
+| `service` | — | — | — | — | ✓ | 仅 `POST /bulk`，不能读取用户接口 |
+
+权限字符串为 `crm.interaction.read` / `.write` / `.manage` / `.merge` / `.bulk_write`。更新与删除要求 `write`，且仅记录 `owner_user_id` 本人，或持有 `crm.interaction.manage` 的 `org_admin` / `ops_manager`；其余角色对他人记录返回 403 `owner_only`。
+
+## 数据范围规则
+
+1. 所有查询先限定 `org_id` 与 `deleted_at IS NULL`。
+2. 非 `org_admin` 再限定 `site_id IN (调用方 X-Sites)`；`X-Sites` 为空时使用 `false()`，不返回任何记录。
+3. `org_admin` 强制 `all_sites=True`，即使请求头只带一个场地，也能读取组织内全部场地。
+4. 范围外记录、跨组织记录、已删除记录、随机 UUID 均返回同一个 404 载荷（`interaction_not_found`），不区分“无权限”与“不存在”。
+5. 显式用 `site_id` 查询范围外场地返回 403 `site_out_of_scope`，而不是空列表，避免把范围过滤误当成无数据。
+6. 关键字检索先套用同一范围查询，再匹配 `subject` / `minutes`；因此范围外记录及其 `snippet` 不会出现在结果中。
+7. 机器身份 `service` 不能走任何用户读取/写入路由，`apply_interaction_scope` 自身也会拒绝 service Principal，防止漏挂依赖时越权。
+
+## 接口
+
+前缀 `/api/v1/interactions`，共 11 个操作：
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/interactions` | read | 分页列表，支持 site/contact/kind/owner/occurred 过滤 |
+| POST | `/api/v1/interactions` | write | 创建，自动写入 owner 与创建审计 |
+| GET | `/api/v1/interactions/search?q=` | read | 关键字检索（2–100 字符），返回命中片段 |
+| GET | `/api/v1/interactions/timeline?contact_id=` | read | 联系人时间线 |
+| GET | `/api/v1/interactions/duplicates` | read | 重复分组，可选 contact/site/窗口分钟 |
+| POST | `/api/v1/interactions/bulk` | service | 批量创建，仅机器身份，最多 `INTERACTION_MAX_BULK_ITEMS` 条 |
+| POST | `/api/v1/interactions/merge` | merge | 合并，仅 `org_admin` / `ops_manager`，源记录软删除 |
+| GET | `/api/v1/interactions/{id}` | read | 详情 |
+| GET | `/api/v1/interactions/{id}/history` | read | 审计历史 |
+| PATCH | `/api/v1/interactions/{id}` | write | 更新，本人或 manage 角色 |
+| DELETE | `/api/v1/interactions/{id}` | write | 软删除，本人或 manage 角色，204 |
+
+统一错误信封：
+
+```json
+{"error": {"code": "interaction_not_found", "message": "interaction not found", "details": {}, "request_id": "..."}}
+```
+
+错误码：401 `unauthenticated`、403 `permission_denied` / `owner_only` / `site_out_of_scope`、404 `interaction_not_found`、422 `validation_failed`。
+
+## 快速开始
+
+要求 Python 3.11+、PostgreSQL 16。
+
+```bash
+python -m venv .venv
+. .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+export INTERACTION_DATABASE_URL='postgresql+psycopg://USER@HOST:5432/DATABASE'
+export INTERACTION_IDENTITY_MODE=dev_headers
+alembic upgrade head
+uvicorn crm.main:app --host 127.0.0.1 --port 8000
+```
+
+生产网关模式：
+
+```bash
+export INTERACTION_IDENTITY_MODE=gateway
+export INTERACTION_GATEWAY_TOKEN='<gateway secret from your secret manager>'
+export INTERACTION_SERVICE_TOKEN='<service secret from your secret manager>'
+```
+
+配置全部来自环境变量，不落配置文件、不入库：
+
+| 变量 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `INTERACTION_DATABASE_URL` | 是 | — | SQLAlchemy URL；密码走密钥管理或 `PGPASSWORD` |
+| `INTERACTION_IDENTITY_MODE` | 否 | `gateway` | `gateway` 校验 `X-Gateway-Token`；`dev_headers` 仅本机联调 |
+| `INTERACTION_GATEWAY_TOKEN` | gateway 模式 | 空 | 空值失败关闭，所有请求 401 |
+| `INTERACTION_SERVICE_TOKEN` | 使用批量接口时 | 空 | 常数时间比较；空值失败关闭 |
+| `INTERACTION_MAX_BULK_ITEMS` | 否 | 100 | 批量上限，超出 422 `bulk_limit_exceeded` |
+| `INTERACTION_DUPLICATE_WINDOW_MINUTES` | 否 | 1440 | 重复分组默认窗口 |
+| `INTERACTION_MAX_PAGE_SIZE` | 否 | 100 | 分页上限 |
+
+### 身份头示例（仅联调）
+
+```bash
+curl -s http://127.0.0.1:8000/api/v1/interactions \
+  -H 'X-User-Id: 99999999-9999-4999-8999-999999999999' \
+  -H 'X-Org-Id: 11111111-1111-4111-8111-111111111111' \
+  -H 'X-Roles: sales' \
+  -H 'X-Sites: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+```
+
+机器身份：`X-Service-Id` + `X-Service-Token` + `X-Org-Id`，不能与 `X-User-Id` 同时出现。
+
+## 测试
+
+测试需要一个可清空的 PostgreSQL 16 数据库。`tests/conftest.py` 每次会话删除并重建 schema `crm_int`（同时清理 `public.alembic_version`，避免第二次运行误判迁移已到 head），再执行 `alembic upgrade head`。
+
+```bash
+export INTERACTION_TEST_DATABASE_URL='postgresql+psycopg://USER@HOST:5432/TEST_DATABASE'
+export PGPASSWORD='<from your secret manager>'
+.venv/Scripts/python -m pytest -q
+```
+
+最近一次本机结果：`141 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出与两轮独立运行日志见 [`docs/checks/`](docs/checks/)。
+
+覆盖重点：
+
+* YAML 矩阵每一行都由 pytest 参数化执行，并校验“矩阵组合数 = 角色数 × 接口数”，防止漏项。
+* AC2：`sales` 改自己 200、改他人 403 `owner_only`。
+* AC3：跨场地关键字命中时，结果中既无该记录 ID 也无其 snippet；用未加范围的原始计数做反向对照。
+* AC4：`finance` 对 11 个接口全部 403。
+* `org_admin` 不受场地限制；`service` 只能批量写；`viewer` 只读；跨组织/不存在返回同构 404。
+
+## 目录
+
+```text
+crm/
+  api/                 # 路由与依赖（11 个操作）
+  permissions/         # 权限常量、YAML 加载器、矩阵
+  security/            # 身份、权限、数据范围
+  services/            # 业务逻辑与审计
+  models.py            # Interaction / InteractionRevision
+  main.py              # 应用、错误信封、request-id
+alembic/               # 迁移
+tests/                 # 141 个用例
+docs/checks/           # 原始运行日志
+```
+
+## 已知边界
+
+* 身份为 S2-IAM 网关头的测试桩，生产由网关签名/注入；本仓库不实现 IAM 本体。
+* 检索使用 `ILIKE` + 通配符转义，适合中小数据量；更大规模建议迁移到 `tsvector` 或独立搜索服务，但必须先保持同一范围函数。
+* 重复分组在应用层按 `contact_id + kind + 时间窗` 聚合，单次查询上限受分页约束，不是全库扫描。
+* 合并为软删除源记录并写审计，不提供物理清除接口；保留期由平台数据治理策略决定。
+* 未包含限流、审计导出、跨模块事件总线；这些属于平台公共能力。

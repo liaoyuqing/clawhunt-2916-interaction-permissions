@@ -1,0 +1,15 @@
+﻿# Alembic migration on PostgreSQL 16
+# clean slate: DROP SCHEMA crm_int CASCADE + DROP TABLE public.alembic_version
+# command: .venv/Scripts/alembic upgrade head
+schema reset: ok (attempt 1)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20261210_0001, Interaction records and revisions.
+# command: .venv/Scripts/alembic current 
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+20261210_0001 (head)
+# inspect schema tables and indexes 
+server_version_num= 160016
+tables: ['crm_int.interaction', 'crm_int.interaction_revision']
+indexes: ['interaction_pkey', 'interaction_revision_pkey', 'ix_interaction_org_contact', 'ix_interaction_org_owner', 'ix_interaction_org_site_occurred', 'ix_interaction_revision_interaction']

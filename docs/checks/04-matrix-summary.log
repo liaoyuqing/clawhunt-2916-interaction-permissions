@@ -1,0 +1,33 @@
+﻿# Permission matrix coverage summary
+# command: .venv/Scripts/python <matrix report>
+matrix file: crm/permissions/matrix/interaction.yaml
+roles: 7 ['org_admin', 'ops_manager', 'account_manager', 'sales', 'finance', 'viewer', 'service']
+endpoints: 11
+  GET    /api/v1/interactions                          expected={'org_admin': 200, 'ops_manager': 200, 'account_manager': 200, 'sales': 200, 'viewer': 200, 'finance': 403, 'service': 403}
+  GET    /api/v1/interactions/search                   expected={'org_admin': 200, 'ops_manager': 200, 'account_manager': 200, 'sales': 200, 'viewer': 200, 'finance': 403, 'service': 403}
+  GET    /api/v1/interactions/timeline                 expected={'org_admin': 200, 'ops_manager': 200, 'account_manager': 200, 'sales': 200, 'viewer': 200, 'finance': 403, 'service': 403}
+  GET    /api/v1/interactions/duplicates               expected={'org_admin': 200, 'ops_manager': 200, 'account_manager': 200, 'sales': 200, 'viewer': 200, 'finance': 403, 'service': 403}
+  GET    /api/v1/interactions/{interaction_id}         expected={'org_admin': 200, 'ops_manager': 200, 'account_manager': 200, 'sales': 200, 'viewer': 200, 'finance': 403, 'service': 403}
+  GET    /api/v1/interactions/{interaction_id}/history expected={'org_admin': 200, 'ops_manager': 200, 'account_manager': 200, 'sales': 200, 'viewer': 200, 'finance': 403, 'service': 403}
+  POST   /api/v1/interactions                          expected={'org_admin': 201, 'ops_manager': 201, 'account_manager': 201, 'sales': 201, 'viewer': 403, 'finance': 403, 'service': 403}
+  PATCH  /api/v1/interactions/{interaction_id}         expected={'org_admin': 200, 'ops_manager': 200, 'account_manager': 403, 'sales': 403, 'viewer': 403, 'finance': 403, 'service': 403}
+  DELETE /api/v1/interactions/{interaction_id}         expected={'org_admin': 204, 'ops_manager': 204, 'account_manager': 403, 'sales': 403, 'viewer': 403, 'finance': 403, 'service': 403}
+  POST   /api/v1/interactions/bulk                     expected={'org_admin': 403, 'ops_manager': 403, 'account_manager': 403, 'sales': 403, 'viewer': 403, 'finance': 403, 'service': 201}
+  POST   /api/v1/interactions/merge                    expected={'org_admin': 200, 'ops_manager': 200, 'account_manager': 403, 'sales': 403, 'viewer': 403, 'finance': 403, 'service': 403}
+role x endpoint combinations: 77
+every combination has an explicit expected status: yes
+declared cases: 90
+scenarios: 13
+  - sales_updates_own_record: sales update -> 200
+  - account_manager_updates_own_record: account_manager update -> 200
+  - sales_updates_other_record: sales update -> 403
+  - viewer_create: viewer create -> 403
+  - finance_list: finance list -> 403
+  - finance_detail: finance detail -> 403
+  - finance_search: finance search -> 403
+  - finance_bulk: finance bulk_upsert -> 403
+  - bulk_with_org_admin_token: org_admin bulk_upsert -> 403
+  - merge_as_account_manager: account_manager merge -> 403
+  - merge_as_ops_manager: ops_manager merge -> 200
+  - detail_other_site_as_sales: sales detail -> 404
+  - detail_other_site_as_org_admin: org_admin detail -> 200
