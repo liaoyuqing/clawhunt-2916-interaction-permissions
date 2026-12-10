@@ -1,0 +1,8 @@
+﻿# Clean-clone verification
+# source: https://codeload.github.com/liaoyuqing/clawhunt-2916-interaction-permissions/tar.gz/refs/heads/main
+# extracted to an isolated directory, dependencies linked from the shared pool
+# command: .venv/Scripts/python -m pytest -q
+........................................................................ [ 50%]
+.......................................................................  [100%]
+143 passed in 62.50s (0:01:02)
+# exit code: 0
