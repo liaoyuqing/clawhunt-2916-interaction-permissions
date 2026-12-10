@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -11,11 +12,24 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from crm.api.routes_interactions import router
+from crm.config import get_settings
 from crm.db import get_engine
 from crm.errors import ApiError
 from crm.security.permissions import ALL_PERMISSIONS
 
 REQUEST_ID_HEADER = "X-Request-Id"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Validate identity configuration before serving any request.
+
+    A production process configured with the header-only development mode must
+    fail at startup instead of silently trusting caller-supplied X-User-* headers.
+    """
+
+    get_settings()
+    yield
 
 
 def _error_body(
@@ -35,6 +49,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="CRM interaction permissions (synthetic fixture)",
         version="1.0.0",
+        lifespan=lifespan,
     )
 
     @app.middleware("http")

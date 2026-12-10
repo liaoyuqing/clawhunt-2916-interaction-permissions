@@ -22,7 +22,8 @@ TEST_DATABASE_URL = (
 )
 if TEST_DATABASE_URL:
     os.environ["INTERACTION_DATABASE_URL"] = TEST_DATABASE_URL
-os.environ["INTERACTION_IDENTITY_MODE"] = "dev_headers"
+os.environ["APP_ENV"] = "test"
+os.environ["INTERACTION_IDENTITY_MODE"] = "dev"
 os.environ["INTERACTION_SERVICE_TOKEN"] = "test-service-token"
 os.environ["INTERACTION_GATEWAY_TOKEN"] = ""
 os.environ["INTERACTION_MAX_BULK_ITEMS"] = "5"
@@ -91,6 +92,17 @@ def client():
 
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture()
+def fresh_settings():
+    """Clear the cached Settings before and after a test that changes env vars."""
+
+    from crm.config import get_settings
+
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)

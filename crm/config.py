@@ -28,6 +28,7 @@ def _positive_int(name: str, default: int) -> int:
 class Settings:
     database_url: str
     identity_mode: str = "gateway"
+    app_env: str = ""
     gateway_token: str = ""
     service_token: str = ""
     max_bulk_items: int = 100
@@ -39,12 +40,20 @@ class Settings:
         database_url = os.environ.get("INTERACTION_DATABASE_URL", "").strip()
         if not database_url:
             raise ConfigError("INTERACTION_DATABASE_URL is not set")
+        app_env = os.environ.get("APP_ENV", "").strip().lower()
         identity_mode = os.environ.get("INTERACTION_IDENTITY_MODE", "gateway").strip().lower()
-        if identity_mode not in ("gateway", "dev_headers"):
-            raise ConfigError("INTERACTION_IDENTITY_MODE must be gateway or dev_headers")
+        if identity_mode not in ("gateway", "dev"):
+            raise ConfigError("INTERACTION_IDENTITY_MODE must be gateway or dev")
+        # Header-only identity is a local development aid. It must be opted into
+        # explicitly and can never be enabled in a production environment.
+        if identity_mode == "dev" and app_env in ("production", "prod"):
+            raise ConfigError(
+                "INTERACTION_IDENTITY_MODE=dev is refused when APP_ENV=production"
+            )
         return cls(
             database_url=database_url,
             identity_mode=identity_mode,
+            app_env=app_env,
             gateway_token=os.environ.get("INTERACTION_GATEWAY_TOKEN", ""),
             service_token=os.environ.get("INTERACTION_SERVICE_TOKEN", ""),
             max_bulk_items=_positive_int("INTERACTION_MAX_BULK_ITEMS", 100),

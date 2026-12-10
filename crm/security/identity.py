@@ -1,5 +1,11 @@
 """Header based identity stub for S2-IAM.
 
+Production uses ``INTERACTION_IDENTITY_MODE=gateway`` (the default): every
+request must carry the gateway secret, and the gateway is responsible for
+stripping caller-supplied X-User-* headers before injecting the trusted ones.
+The header-only ``dev`` mode exists solely for local runs and is refused when
+``APP_ENV=production`` (see crm.config.Settings.from_env).
+
 Trusted headers (injected by the platform gateway):
 
 * X-Gateway-Token  - shared gateway secret (gateway mode only)

@@ -11,7 +11,7 @@
 | 身份适配 | [`crm/security/identity.py`](crm/security/identity.py)：网关注入的 `X-User-*` 头，或 `X-Service-*` 机器身份；两者同时出现按 401 拒绝 |
 | 审计 | 创建、更新、删除、批量、合并都写入 `crm_int.interaction_revision`，保留变更字段与快照 |
 | 数据库 | PostgreSQL 16，Alembic 迁移，隔离 schema `crm_int` |
-| 测试 | 143 个用例：77 个矩阵组合 + 13 个场景 + 排障/边界用例；真连 PostgreSQL 16 运行 |
+| 测试 | 146 个用例：77 个矩阵组合 + 13 个场景 + 排障/边界用例；真连 PostgreSQL 16 运行。另有不连库的离线自检 `scripts/selfcheck_offline.py` |
 
 ## 角色与权限
 
@@ -74,14 +74,16 @@ python -m venv .venv
 pip install -r requirements.txt
 
 export INTERACTION_DATABASE_URL='postgresql+psycopg://USER@HOST:5432/DATABASE'
-export INTERACTION_IDENTITY_MODE=dev_headers
+export APP_ENV=development
+export INTERACTION_IDENTITY_MODE=dev   # 仅本机；生产禁止
 alembic upgrade head
 uvicorn crm.main:app --host 127.0.0.1 --port 8000
 ```
 
-生产网关模式：
+`dev` 模式只接受头部身份，供本机联调；服务端默认是 `gateway`，且 `APP_ENV=production` 时 `dev` 会在启动阶段被拒绝。生产必须使用网关模式：
 
 ```bash
+export APP_ENV=production
 export INTERACTION_IDENTITY_MODE=gateway
 export INTERACTION_GATEWAY_TOKEN='<gateway secret from your secret manager>'
 export INTERACTION_SERVICE_TOKEN='<service secret from your secret manager>'
@@ -92,14 +94,15 @@ export INTERACTION_SERVICE_TOKEN='<service secret from your secret manager>'
 | 变量 | 必填 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `INTERACTION_DATABASE_URL` | 是 | — | SQLAlchemy URL；密码走密钥管理或 `PGPASSWORD` |
-| `INTERACTION_IDENTITY_MODE` | 否 | `gateway` | `gateway` 校验 `X-Gateway-Token`；`dev_headers` 仅本机联调 |
+| `APP_ENV` | 否 | 空 | 设为 `production` 时拒绝 `dev` 身份模式；生产必须显式设置 |
+| `INTERACTION_IDENTITY_MODE` | 否 | `gateway` | 默认 `gateway`，校验 `X-Gateway-Token`；`dev` 仅本机联调，且 `APP_ENV=production` 时启动失败 |
 | `INTERACTION_GATEWAY_TOKEN` | gateway 模式 | 空 | 空值失败关闭，所有请求 401 |
 | `INTERACTION_SERVICE_TOKEN` | 使用批量接口时 | 空 | 常数时间比较；空值失败关闭 |
 | `INTERACTION_MAX_BULK_ITEMS` | 否 | 100 | 批量上限，超出 422 `bulk_limit_exceeded` |
 | `INTERACTION_DUPLICATE_WINDOW_MINUTES` | 否 | 1440 | 重复分组默认窗口 |
 | `INTERACTION_MAX_PAGE_SIZE` | 否 | 100 | 分页上限 |
 
-### 身份头示例（仅联调）
+### 身份头示例（仅 dev 模式）
 
 ```bash
 curl -s http://127.0.0.1:8000/api/v1/interactions \
@@ -121,7 +124,7 @@ export PGPASSWORD='<from your secret manager>'
 .venv/Scripts/python -m pytest -q
 ```
 
-最近一次本机结果：`143 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出与两轮独立运行日志见 [`docs/checks/`](docs/checks/)。
+最近一次本机结果：`146 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出与两轮独立运行日志见 [`docs/checks/`](docs/checks/)。
 
 覆盖重点：
 
@@ -130,6 +133,15 @@ export PGPASSWORD='<from your secret manager>'
 * AC3：跨场地关键字命中时，结果中既无该记录 ID 也无其 snippet；用未加范围的原始计数做反向对照。
 * AC4：`finance` 对 11 个接口全部 403。
 * `org_admin` 不受场地限制；`service` 只能批量写；`viewer` 只读；跨组织/不存在返回同构 404。
+* 安全回归：带合法用户头但缺 `X-Gateway-Token` → 401；默认模式不接受头部身份；`APP_ENV=production` + `dev` 启动失败。
+
+不依赖数据库的离线自检（解析矩阵、编译 scope SQL、校验身份/令牌失败关闭）：
+
+```bash
+python scripts/selfcheck_offline.py
+# ...
+# OFFLINE SELF-CHECK OK (34 checks)
+```
 
 ## 目录
 
@@ -142,13 +154,14 @@ crm/
   models.py            # Interaction / InteractionRevision
   main.py              # 应用、错误信封、request-id
 alembic/               # 迁移
-tests/                 # 143 个用例
+tests/                 # 146 个用例
+scripts/               # selfcheck_offline.py（不连库、不联网）
 docs/checks/           # 原始运行日志
 ```
 
 ## 已知边界
 
-* 身份为 S2-IAM 网关头的测试桩，生产由网关签名/注入；本仓库不实现 IAM 本体。
+* 身份为 S2-IAM 网关头的测试桩；生产由网关剥离外部同名头后注入 `X-Gateway-Token` 与 `X-User-*`，应用默认 `gateway` 并对未配置令牌失败关闭。`dev` 模式只允许显式设置且非 `APP_ENV=production`。本仓库不实现 IAM 本体。
 * 检索使用 `ILIKE` + 通配符转义，适合中小数据量；更大规模建议迁移到 `tsvector` 或独立搜索服务，但必须先保持同一范围函数。
 * 重复分组在应用层按 `contact_id + kind + 时间窗` 聚合，单次查询上限受分页约束，不是全库扫描。
 * 合并为软删除源记录并写审计，不提供物理清除接口；保留期由平台数据治理策略决定。

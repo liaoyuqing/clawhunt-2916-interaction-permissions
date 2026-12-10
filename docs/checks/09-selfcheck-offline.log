@@ -1,0 +1,35 @@
+[ok] interaction.yaml exposes the seven IAM roles
+[ok] interaction.yaml declares eleven endpoints
+[ok] interaction.yaml declares 77 role x endpoint combinations
+[ok] every endpoint carries an expectation for every role
+[ok] role org_admin permissions match crm/security/permissions.py
+[ok] role ops_manager permissions match crm/security/permissions.py
+[ok] role account_manager permissions match crm/security/permissions.py
+[ok] role sales permissions match crm/security/permissions.py
+[ok] role finance permissions match crm/security/permissions.py
+[ok] role viewer permissions match crm/security/permissions.py
+[ok] role service permissions match crm/security/permissions.py
+[ok] sales scope filters org_id
+[ok] sales scope filters deleted_at
+[ok] sales scope filters site_id IN
+[ok] org_admin scope filters org_id
+[ok] org_admin scope filters deleted_at
+[ok] org_admin scope has no site_id restriction
+[ok] empty site list compiles to a false predicate
+[ok] empty site list has no site_id IN clause
+[ok] service principal is forbidden by apply_interaction_scope
+[ok] missing X-User-Id is 401
+[ok] malformed X-User-Id UUID is 401
+[ok] missing X-Org-Id is 401
+[ok] user and service headers together are 401
+[ok] non-admin wildcard X-Sites is 401
+[ok] org_admin wildcard X-Sites grants all_sites
+[ok] gateway token missing from request is 401
+[ok] gateway token unset on server is 401
+[ok] wrong gateway token is 401
+[ok] correct gateway token is accepted
+[ok] service token unset on server is 401
+[ok] wrong service token is 401
+[ok] identity mode defaults to gateway
+[ok] production refuses header-only development mode
+OFFLINE SELF-CHECK OK (34 checks)

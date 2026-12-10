@@ -5,12 +5,14 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
 from crm.api.deps import _verify_gateway_token
-from crm.config import Settings
+from crm.config import ConfigError, Settings
 from crm.errors import Unauthenticated
+from crm.main import create_app
 from crm.models import Interaction
 from crm.security.identity import parse_user_principal
 from crm.security.scopes import apply_interaction_scope
@@ -92,6 +94,46 @@ def test_gateway_mode_fails_closed_without_server_token():
     _verify_gateway_token("gateway-secret", settings)  # does not raise
     with pytest.raises(Unauthenticated):
         _verify_gateway_token("wrong", settings)
+
+
+def test_gateway_token_is_required_even_with_valid_user_headers(
+    monkeypatch, fresh_settings
+):
+    monkeypatch.setenv("INTERACTION_IDENTITY_MODE", "gateway")
+    monkeypatch.setenv("INTERACTION_GATEWAY_TOKEN", "gateway-secret")
+
+    with TestClient(create_app()) as gateway_client:
+        headers = headers_for("sales")
+        response = gateway_client.get(PREFIX, headers=headers)
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "unauthenticated"
+        assert "X-Gateway-Token" in response.json()["error"]["message"]
+
+        headers["X-Gateway-Token"] = "gateway-secret"
+        response = gateway_client.get(PREFIX, headers=headers)
+        assert response.status_code == 200
+
+
+def test_dev_headers_mode_is_off_by_default(monkeypatch, fresh_settings):
+    monkeypatch.delenv("INTERACTION_IDENTITY_MODE", raising=False)
+    monkeypatch.delenv("INTERACTION_GATEWAY_TOKEN", raising=False)
+
+    with TestClient(create_app()) as default_client:
+        response = default_client.get(PREFIX, headers=headers_for("sales"))
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthenticated"
+    assert "X-Gateway-Token" in response.json()["error"]["message"]
+
+
+def test_production_refuses_dev_headers_mode(monkeypatch, fresh_settings):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("INTERACTION_IDENTITY_MODE", "dev")
+
+    with pytest.raises(ConfigError):
+        Settings.from_env()
+    with pytest.raises(ConfigError):
+        with TestClient(create_app()):
+            pass
 
 
 def test_validation_error_uses_the_same_envelope(client):
