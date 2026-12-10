@@ -11,10 +11,10 @@ from sqlalchemy.dialects import postgresql
 
 from crm.api.deps import _verify_gateway_token
 from crm.config import ConfigError, Settings
-from crm.errors import Unauthenticated
+from crm.errors import ApiError, Unauthenticated
 from crm.main import create_app
 from crm.models import Interaction
-from crm.security.identity import parse_user_principal
+from crm.security.identity import SiteGrant, parse_user_principal
 from crm.security.scopes import apply_interaction_scope
 from tests.helpers import CONTACT_1, ORG_A, SITE_A1, SITE_A2, SITE_B1, USERS, headers_for
 
@@ -34,15 +34,27 @@ def test_malformed_identity_uuid_is_401(client):
     headers = headers_for("sales")
     headers["X-User-Id"] = "not-a-uuid"
     assert client.get(PREFIX, headers=headers).status_code == 401
+
+
+def test_malformed_gateway_sites_is_403(client):
     headers = headers_for("sales")
     headers["X-Sites"] = "site-a1"
-    assert client.get(PREFIX, headers=headers).status_code == 401
+    response = client.get(PREFIX, headers=headers)
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "site_out_of_scope"
 
 
-def test_missing_sites_header_is_401(client):
+def test_identity_without_sites_header_uses_the_iam_grant(client, db_session):
+    """Site scope comes from IAM, so X-Sites is simply absent in the common case."""
+
+    from tests.helpers import insert_interaction
+
+    insert_interaction(db_session, site=SITE_A1)
     headers = headers_for("sales")
-    headers.pop("X-Sites")
-    assert client.get(PREFIX, headers=headers).status_code == 401
+    headers.pop("X-Sites", None)
+    response = client.get(PREFIX, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
 
 
 def test_unknown_role_has_no_permissions(client):
@@ -52,7 +64,6 @@ def test_unknown_role_has_no_permissions(client):
             "X-User-Id": str(USERS["sales"]),
             "X-Org-Id": str(ORG_A),
             "X-Roles": "intruder",
-            "X-Sites": str(SITE_A1),
         },
     )
     assert response.status_code == 403
@@ -178,24 +189,31 @@ def _compiled_where(user) -> str:
     return sql.split("where", 1)[1]
 
 
-def _user(role: str, sites: str):
+def _user(role: str, sites: frozenset[uuid.UUID] | None = None):
+    """Build a principal from the test IAM stub, optionally with a grant."""
+
+    from tests.helpers import TEST_IAM_GRANTS
+
+    table = TEST_IAM_GRANTS if sites is None else {
+        USERS[role]: frozenset({SiteGrant(ORG_A, frozenset(sites))}),
+    }
     return parse_user_principal(
         user_id=str(USERS[role]),
         org_id=str(ORG_A),
         roles=role,
-        sites=sites,
+        grants=table,
     )
 
 
 def test_scope_helper_always_filters_org_and_soft_delete():
-    where = _compiled_where(_user("sales", str(SITE_A1)))
+    where = _compiled_where(_user("sales"))
     assert "interaction.org_id" in where
     assert "interaction.deleted_at is null" in where
     assert "interaction.site_id in" in where
 
 
 def test_scope_helper_omits_site_filter_for_org_admin():
-    where = _compiled_where(_user("org_admin", str(SITE_A1)))
+    where = _compiled_where(_user("org_admin"))
     assert "interaction.site_id" not in where
     assert "interaction.org_id" in where
 
@@ -240,9 +258,7 @@ def test_sales_with_two_sites_sees_both_but_not_b1(client, db_session):
     insert_interaction(db_session, site=SITE_A1, contact=CONTACT_1)
     insert_interaction(db_session, site=SITE_A2, contact=CONTACT_1)
     insert_interaction(db_session, site=SITE_B1, contact=CONTACT_1)
-    response = client.get(
-        PREFIX, headers=headers_for("sales", sites=f"{SITE_A1},{SITE_A2}")
-    )
+    response = client.get(PREFIX, headers=headers_for("sales"))
     assert response.json()["total"] == 2
     assert {item["site_id"] for item in response.json()["items"]} == {
         str(SITE_A1),
@@ -250,11 +266,108 @@ def test_sales_with_two_sites_sees_both_but_not_b1(client, db_session):
     }
 
 
-def test_wildcard_site_grant_is_only_valid_for_org_admin(client):
-    response = client.get(PREFIX, headers=headers_for("sales", sites="*"))
-    assert response.status_code == 401
-    assert response.json()["error"]["code"] == "unauthenticated"
-    assert "org_admin" in response.json()["error"]["message"]
+class _RecordingDigest:
+    """Stands in for hmac.compare_digest and records the argument lengths."""
 
-    response = client.get(PREFIX, headers=headers_for("org_admin", sites="*"))
-    assert response.status_code == 200
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int]] = []
+
+    def __call__(self, candidate: str, expected: str) -> bool:
+        self.calls.append((len(candidate), len(expected)))
+        return candidate == expected
+
+
+@pytest.mark.parametrize(
+    "nearly",
+    [
+        "gateway-secre",      # prefix of the secret, one byte short
+        "gateway-secretx",    # secret plus a suffix
+        "xgateway-secret",    # secret with a prefix
+        "gateway-secreT",     # same length, last byte differs
+        "gateway-000000",     # same length, first differing digit
+        "9" * 14,             # same length, nothing in common
+    ],
+)
+def test_gateway_token_uses_one_constant_time_comparison(nearly, fresh_settings):
+    """Every rejected token reaches hmac.compare_digest exactly once.
+
+    The recording stand-in sees the real byte length on both sides, so the
+    rejection cannot depend on where the first differing byte is: a truncated,
+    extended, same-length-tail-differing and same-length-head-differing token all
+    take the same branch and produce the same error.
+    """
+
+    from crm.security import identity
+
+    recorder = _RecordingDigest()
+    original = identity.hmac.compare_digest
+    identity.hmac.compare_digest = recorder
+    try:
+        with pytest.raises(Unauthenticated) as caught:
+            _verify_gateway_token(nearly, _settings_with_id("gateway-secret"))
+    finally:
+        identity.hmac.compare_digest = original
+
+    assert recorder.calls == [(len(nearly), len("gateway-secret"))]
+    assert isinstance(caught.value, ApiError)
+    assert caught.value.status_code == 401
+    assert caught.value.code == "unauthenticated"
+
+
+@pytest.mark.parametrize("token", [None, "", "   "])
+def test_blank_gateway_token_is_401_before_any_comparison(token, fresh_settings):
+    """A missing header is reported as missing without touching the secret."""
+
+    from crm.security import identity
+
+    recorder = _RecordingDigest()
+    original = identity.hmac.compare_digest
+    identity.hmac.compare_digest = recorder
+    try:
+        with pytest.raises(Unauthenticated) as caught:
+            _verify_gateway_token(token, _settings_with_id("gateway-secret"))
+    finally:
+        identity.hmac.compare_digest = original
+
+    assert recorder.calls == []
+    assert caught.value.status_code == 401
+    assert "missing X-Gateway-Token" in caught.value.message
+
+
+def test_unset_server_token_is_401_at_the_type_boundary(fresh_settings):
+    """A misconfigured server token fails closed before any request is compared.
+
+    Settings already refuses to start with an empty gateway token (see
+    crm.config.Settings.from_env), and the helper treats an unset expectation as
+    False, so the request token is never compared against an empty secret.
+    """
+
+    from crm.security.identity import constant_time_equals
+
+    with pytest.raises(Unauthenticated):
+        _verify_gateway_token("gateway-secret", _settings_with_id(""))
+    assert constant_time_equals("gateway-secret", "") is False
+    assert constant_time_equals("", "gateway-secret") is False
+
+
+def test_correct_gateway_token_is_accepted_through_the_same_comparison(fresh_settings):
+    from crm.security import identity
+
+    recorder = _RecordingDigest()
+    original = identity.hmac.compare_digest
+    identity.hmac.compare_digest = recorder
+    try:
+        _verify_gateway_token("gateway-secret", _settings_with_id("gateway-secret"))
+    finally:
+        identity.hmac.compare_digest = original
+    assert recorder.calls == [
+        (len("gateway-secret"), len("gateway-secret"))
+    ]
+
+
+def _settings_with_id(gateway_token: str) -> Settings:
+    return Settings(
+        database_url="postgresql+psycopg://unused",
+        identity_mode="gateway",
+        gateway_token=gateway_token,
+    )

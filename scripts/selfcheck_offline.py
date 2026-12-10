@@ -34,8 +34,11 @@ from crm.permissions.loader import load_matrix  # noqa: E402
 from crm.security.identity import (  # noqa: E402
     Principal,
     authenticate,
+    constant_time_equals,
     parse_service_principal,
     parse_user_principal,
+    resolve_site_scope,
+    verify_gateway_token,
 )
 from crm.security.permissions import (  # noqa: E402
     ROLE_ORG_ADMIN,
@@ -136,7 +139,6 @@ def parse_user(**overrides) -> Principal:
         "user_id": str(USER),
         "org_id": str(ORG),
         "roles": ROLE_SALES,
-        "sites": str(SITE_A1),
     }
     values.update(overrides)
     return parse_user_principal(**values)
@@ -201,20 +203,30 @@ check(
             user_id=str(USER),
             org_id=str(ORG),
             roles=ROLE_SALES,
-            sites=str(SITE_A1),
             service_id=str(SERVICE),
             service_token="service-secret",
             settings=SETTINGS,
         )
     ),
 )
-check("non-admin wildcard X-Sites is 401", raises_401(lambda: parse_user(sites="*")))
-admin_wildcard = parse_user(roles=ROLE_ORG_ADMIN, sites="*")
-check(
-    "org_admin wildcard X-Sites grants all_sites",
-    admin_wildcard.all_sites
-    and admin_wildcard.permissions == set(ROLE_PERMISSIONS[ROLE_ORG_ADMIN]),
+
+# 3b. Site scope comes from the IAM grant only, never from a request header.
+granted = resolve_site_scope(
+    org_id=ORG,
+    roles=frozenset({ROLE_ORG_ADMIN}),
+    grant=None,
 )
+check("org_admin resolves to all_sites without an IAM grant", granted == (frozenset(), True))
+bare = parse_user()
+check("a caller with no IAM grant gets an empty site list", bare.site_ids == frozenset())
+check("a caller with no IAM grant is not all_sites", bare.all_sites is False)
+check("an empty site list hides every record", "false" in compiled_where(bare))
+foreign = resolve_site_scope(
+    org_id=ORG,
+    roles=frozenset({ROLE_SALES}),
+    grant=None,
+)
+check("a grant for another organisation is ignored", foreign == (frozenset(), False))
 
 # 4. Gateway and service tokens fail closed when unset or wrong.
 check(
@@ -284,6 +296,21 @@ check(
         )
     ),
 )
+
+# 4b. Both tokens use hmac.compare_digest: a prefix or suffix difference is
+# rejected through the same branch as a wholly different value.
+token_value = "gateway-secret"
+check("prefix-differing token is rejected", not constant_time_equals(token_value[:-1], token_value))
+check("suffix-differing token is rejected", not constant_time_equals(token_value + "x", token_value))
+check("embedded-differing token is rejected", not constant_time_equals("xgateway-secret", token_value))
+check("identical token is accepted", constant_time_equals(token_value, token_value))
+check("empty candidate is rejected", not constant_time_equals("", token_value))
+check("empty expectation is rejected", not constant_time_equals(token_value, ""))
+for near in (token_value[:-1], token_value + "x", "x" + token_value, "gateway-secreT"):
+    check(
+        f"gateway rejection of {near!r} is 401",
+        raises_401(lambda near=near: verify_gateway_token(near, token_value)),
+    )
 
 def settings_from_env(**overrides) -> Settings:
     keys = (

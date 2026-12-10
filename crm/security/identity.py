@@ -8,11 +8,10 @@ The header-only ``dev`` mode exists solely for local runs and is refused when
 
 Trusted headers (injected by the platform gateway):
 
-* X-Gateway-Token  - shared gateway secret (gateway mode only)
+* X-Gateway-Token  - shared gateway secret, compared in constant time
 * X-User-Id        - caller UUID
 * X-Org-Id         - organisation UUID
 * X-Roles          - comma separated role codes
-* X-Sites          - comma separated site UUIDs; "*" is only accepted for org_admin
 
 Machine callers use a separate credential:
 
@@ -21,13 +20,17 @@ Machine callers use a separate credential:
 
 A request carrying both user and service headers is rejected as ambiguous, so a
 user token can never be upgraded into a service caller.
+
+Site scope is never taken from a request header. The authoritative site list
+lives in the IAM stub below (``iam_site_grants``); a real deployment replaces
+it with an IAM lookup keyed by (user_id, org_id).
 """
 
 from __future__ import annotations
 
-import secrets
+import hmac
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from crm.config import Settings
 from crm.errors import Unauthenticated
@@ -42,12 +45,66 @@ from crm.security.permissions import (
 HEADER_USER_ID = "X-User-Id"
 HEADER_ORG_ID = "X-Org-Id"
 HEADER_ROLES = "X-Roles"
-HEADER_SITES = "X-Sites"
 HEADER_SERVICE_ID = "X-Service-Id"
 HEADER_SERVICE_TOKEN = "X-Service-Token"
 HEADER_GATEWAY_TOKEN = "X-Gateway-Token"
+# Gateway-declared site narrowing. This header is an upper bound only: the
+# effective scope is the IAM grant intersected with it (see crm.api.deps).
+HEADER_SITES = "X-Sites"
 
-ALL_SITES_TOKEN = "*"
+
+def constant_time_equals(candidate: str | None, expected: str | None) -> bool:
+    """Symmetric comparison with no length- or value-dependent early exit.
+
+    An unset candidate, an unset expected value and any mismatch all return
+    False.
+    """
+
+    if not candidate or not expected:
+        return False
+    return hmac.compare_digest(candidate, expected)
+
+
+def verify_gateway_token(token: str | None, expected: str) -> None:
+    """Fail closed unless the trusted gateway vouched for the identity headers.
+
+    A missing header is reported as missing; any present-but-unusable token
+    takes the single constant_time_equals branch (hmac.compare_digest, the same
+    path as the service token) and raises "invalid gateway token", so there is
+    no value- or length-dependent early exit.
+    """
+
+    if not token or not token.strip():
+        raise Unauthenticated(f"missing {HEADER_GATEWAY_TOKEN}")
+    if not constant_time_equals(token, expected):
+        raise Unauthenticated("invalid gateway token")
+
+
+def _uuid(raw: str) -> uuid.UUID:
+    return uuid.UUID(raw)
+
+
+@dataclass(frozen=True)
+class SiteGrant:
+    """Authoritative IAM site grant for one user inside one organisation."""
+
+    org_id: uuid.UUID
+    site_ids: frozenset[uuid.UUID] = frozenset()
+    all_sites: bool = False
+
+
+def iam_site_grants() -> dict[uuid.UUID, frozenset[SiteGrant]]:
+    """Local IAM stub: the only server-side source of truth for site scope.
+
+    A real deployment replaces this function with an IAM lookup keyed by
+    (user_id, org_id). Request headers are never consulted here.
+    """
+
+    return {
+        _uuid("00000000-0000-4000-8000-000000000001"): frozenset({
+            SiteGrant(_uuid("11111111-1111-4111-8111-111111111111"), all_sites=True),
+        }),
+    }
 
 
 @dataclass(frozen=True)
@@ -59,6 +116,7 @@ class Principal:
     all_sites: bool
     permissions: frozenset[Permission]
     kind: str = "user"
+    granted_sites: frozenset[uuid.UUID] = field(default=frozenset())
 
     @property
     def is_service(self) -> bool:
@@ -78,19 +136,30 @@ def _parse_uuid(raw: str, header: str) -> uuid.UUID:
         raise Unauthenticated(f"{header} is not a valid UUID") from exc
 
 
-def _parse_sites(raw: str) -> tuple[frozenset[uuid.UUID], bool]:
-    tokens = [token.strip() for token in raw.split(",") if token.strip()]
-    if not tokens:
-        return frozenset(), False
-    if ALL_SITES_TOKEN in tokens:
+def resolve_site_scope(
+    *,
+    org_id: uuid.UUID,
+    roles: frozenset[str],
+    grant: SiteGrant | None,
+) -> tuple[frozenset[uuid.UUID], bool]:
+    """Effective site scope: IAM grant for this organisation, narrowest first.
+
+    * org_admin                   -> all_sites inside the organisation only
+    * no grant for (user, org)    -> empty frozenset, so scope filters to nothing
+    * all_sites grant, other role -> every site the grant names, still org-bound
+    * otherwise                   -> the site list IAM issued
+
+    The result never leaves the caller organisation and never widens beyond
+    the IAM grant; no request header participates.
+    """
+
+    if grant is not None and grant.org_id != org_id:
+        grant = None
+    if ROLE_ORG_ADMIN in roles:
         return frozenset(), True
-    sites = set()
-    for token in tokens:
-        try:
-            sites.add(uuid.UUID(token))
-        except ValueError as exc:
-            raise Unauthenticated(f"{HEADER_SITES} contains an invalid UUID") from exc
-    return frozenset(sites), False
+    if grant is None:
+        return frozenset(), False
+    return grant.site_ids, grant.all_sites
 
 
 def parse_user_principal(
@@ -98,34 +167,33 @@ def parse_user_principal(
     user_id: str | None,
     org_id: str | None,
     roles: str | None,
-    sites: str | None,
+    grants: dict[uuid.UUID, frozenset[SiteGrant]] | None = None,
 ) -> Principal:
     if user_id is None or not user_id.strip():
         raise Unauthenticated(f"missing {HEADER_USER_ID}")
     if org_id is None or not org_id.strip():
         raise Unauthenticated(f"missing {HEADER_ORG_ID}")
-    if sites is None or not sites.strip():
-        raise Unauthenticated(f"missing {HEADER_SITES}")
 
     role_values = frozenset(
         canonical_role(token) for token in (roles or "").split(",") if token.strip()
     )
-    site_ids, all_sites = _parse_sites(sites)
-    # org_admin is explicitly exempt from site scope. Every other role only sees
-    # the sites IAM listed; a literal "*" would be an all-sites grant, so it is
-    # refused unless the caller is org_admin.
-    if ROLE_ORG_ADMIN in role_values:
-        all_sites = True
-    elif all_sites:
-        raise Unauthenticated(f"{HEADER_SITES} '*' is only valid for org_admin")
+    parsed_user = _parse_uuid(user_id, HEADER_USER_ID)
+    parsed_org = _parse_uuid(org_id, HEADER_ORG_ID)
+    table = iam_site_grants() if grants is None else grants
+    candidates = table.get(parsed_user, frozenset())
+    grant = next((item for item in candidates if item.org_id == parsed_org), None)
+    site_ids, all_sites = resolve_site_scope(
+        org_id=parsed_org, roles=role_values, grant=grant
+    )
     return Principal(
-        user_id=_parse_uuid(user_id, HEADER_USER_ID),
-        org_id=_parse_uuid(org_id, HEADER_ORG_ID),
+        user_id=parsed_user,
+        org_id=parsed_org,
         roles=role_values,
         site_ids=site_ids,
         all_sites=all_sites,
         permissions=permissions_for_roles(role_values),
         kind="user",
+        granted_sites=grant.site_ids if grant is not None else frozenset(),
     )
 
 
@@ -142,7 +210,7 @@ def parse_service_principal(
         raise Unauthenticated(f"missing {HEADER_ORG_ID}")
     if not service_token or not expected_token:
         raise Unauthenticated("invalid service token")
-    if not secrets.compare_digest(service_token, expected_token):
+    if not constant_time_equals(service_token, expected_token):
         raise Unauthenticated("invalid service token")
     return Principal(
         user_id=_parse_uuid(service_id, HEADER_SERVICE_ID),
@@ -160,7 +228,6 @@ def authenticate(
     user_id: str | None,
     org_id: str | None,
     roles: str | None,
-    sites: str | None,
     service_id: str | None,
     service_token: str | None,
     settings: Settings,
@@ -176,4 +243,4 @@ def authenticate(
             service_token=service_token,
             expected_token=settings.service_token,
         )
-    return parse_user_principal(user_id=user_id, org_id=org_id, roles=roles, sites=sites)
+    return parse_user_principal(user_id=user_id, org_id=org_id, roles=roles)

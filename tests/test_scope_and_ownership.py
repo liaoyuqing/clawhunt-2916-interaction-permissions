@@ -28,10 +28,10 @@ from tests.helpers import (
 PREFIX = "/api/v1/interactions"
 
 
-def _detail(client, interaction_id, role: str, site_scope: str | None = None):
+def _detail(client, interaction_id, role: str, sites: str | None = None):
     return client.get(
         f"{PREFIX}/{interaction_id}",
-        headers=headers_for(role, sites=site_scope),
+        headers=headers_for(role, sites=sites),
     )
 
 
@@ -197,11 +197,13 @@ def test_org_admin_is_not_limited_by_site(client, db_session):
     insert_interaction(db_session, site=SITE_A1, owner=OTHER_USER)
     insert_interaction(db_session, site=SITE_B1, owner=OTHER_USER)
 
-    response = client.get(
-        PREFIX, headers=headers_for("org_admin", sites=str(SITE_A1))
-    )
+    # org_admin has no X-Sites or an empty one and still sees every site.
+    response = client.get(PREFIX, headers=headers_for("org_admin"))
     assert response.status_code == 200
     assert response.json()["total"] == 2
+    narrowed = client.get(PREFIX, headers=headers_for("org_admin", sites=""))
+    assert narrowed.status_code == 200
+    assert narrowed.json()["total"] == 2
 
     record_b = db_session.scalar(select(Interaction).where(Interaction.site_id == SITE_B1))
     assert _detail(client, record_b.id, "org_admin").status_code == 200
@@ -209,15 +211,40 @@ def test_org_admin_is_not_limited_by_site(client, db_session):
     assert _detail(client, record_b.id, "sales").status_code == 404
 
 
+def test_org_admin_may_be_narrowed_to_a_declared_site(client, db_session):
+    insert_interaction(db_session, site=SITE_A1, owner=OTHER_USER)
+    record_b = insert_interaction(db_session, site=SITE_B1, owner=OTHER_USER)
+
+    narrow = headers_for("org_admin", sites=str(SITE_A1))
+    listing = client.get(PREFIX, headers=narrow)
+    assert listing.status_code == 200
+    assert listing.json()["total"] == 1
+    # X-Sites can only shrink the IAM grant: B1 becomes invisible, not widened.
+    assert _detail(client, record_b.id, "org_admin", sites=str(SITE_A1)).status_code == 404
+    assert _detail(client, record_b.id, "org_admin").status_code == 200
+
+
 def test_sales_list_only_contains_permitted_sites(client, db_session):
+    """IAM issues SITE_A1 + SITE_A2; SITE_B1 belongs to another organisation."""
+
+    insert_interaction(db_session, site=SITE_A1)
     insert_interaction(db_session, site=SITE_A1)
     insert_interaction(db_session, site=SITE_A2)
     insert_interaction(db_session, site=SITE_B1)
+
+    raw = db_session.scalar(select(func.count()).select_from(Interaction))
+    assert raw == 4  # negative control: the table really holds four rows
+
     response = client.get(PREFIX, headers=headers_for("sales"))
     assert response.status_code == 200
     body = response.json()
-    assert body["total"] == 1
-    assert {item["site_id"] for item in body["items"]} == {str(SITE_A1)}
+    assert body["total"] == 3
+    assert {item["site_id"] for item in body["items"]} == {str(SITE_A1), str(SITE_A2)}
+
+    narrowed = client.get(PREFIX, headers=headers_for("sales", sites=str(SITE_A2)))
+    assert narrowed.status_code == 200
+    assert narrowed.json()["total"] == 1
+    assert {item["site_id"] for item in narrowed.json()["items"]} == {str(SITE_A2)}
 
 
 def test_explicit_out_of_scope_site_filter_is_403(client, db_session):

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from crm.models import Interaction
+from crm.security.identity import SiteGrant
 
 ORG_A = uuid.UUID("11111111-1111-4111-8111-111111111111")
 ORG_B = uuid.UUID("22222222-2222-4222-8222-222222222222")
@@ -34,6 +35,15 @@ USERS = {
 SERVICE_TOKEN = "test-service-token"
 
 
+# IAM stub the tests install: every role is granted both sites of ORG_A, while
+# org_admin needs no entry because org_admin is always organisation wide.
+TEST_IAM_GRANTS = {
+    user_id: frozenset({SiteGrant(ORG_A, frozenset({SITE_A1, SITE_A2}))})
+    for role, user_id in USERS.items()
+    if role != "service"
+}
+
+
 def headers_for(
     role: str,
     *,
@@ -41,20 +51,27 @@ def headers_for(
     org: uuid.UUID = ORG_A,
     sites: str | None = None,
 ) -> dict[str, str]:
+    """Identity headers for one role.
+
+    ``sites`` is the optional gateway declaration (X-Sites). It is only an
+    upper bound on the IAM grant, so passing it can shrink the scope but never
+    widen it; omitting it means "use the full IAM grant".
+    """
+
     if role == "service":
         return {
             "X-Service-Id": str(SERVICE_ID),
             "X-Service-Token": SERVICE_TOKEN,
             "X-Org-Id": str(org),
         }
-    if sites is None:
-        sites = "*" if role == "org_admin" else str(SITE_A1)
-    return {
+    headers = {
         "X-User-Id": str(user or USERS[role]),
         "X-Org-Id": str(org),
         "X-Roles": role,
-        "X-Sites": sites,
     }
+    if sites is not None:
+        headers["X-Sites"] = sites
+    return headers
 
 
 def utcnow() -> datetime:

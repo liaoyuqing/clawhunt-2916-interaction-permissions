@@ -73,6 +73,16 @@ def migrated_schema():
     yield
 
 
+@pytest.fixture(autouse=True)
+def iam_test_grants(monkeypatch):
+    """Install the test IAM stub; production reads the grant from IAM, never headers."""
+
+    from crm.security import identity
+    from tests.helpers import TEST_IAM_GRANTS
+
+    monkeypatch.setattr(identity, "iam_site_grants", lambda: TEST_IAM_GRANTS)
+
+
 @pytest.fixture()
 def db_session():
     from crm.db import get_session_factory

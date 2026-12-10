@@ -90,6 +90,13 @@ def record_revision(
 
 
 def _require_manage_or_owner(user: Principal, record: Interaction) -> None:
+    """Ownership rule for update/delete: AC2 lives here.
+
+    org_admin and ops_manager hold crm.interaction.manage and may change any
+    record in scope; account_manager and sales only what they own; anyone else
+    is 403 owner_only, never 404.
+    """
+
     if user.can(Permission.MANAGE):
         return
     if record.owner_user_id == user.user_id:

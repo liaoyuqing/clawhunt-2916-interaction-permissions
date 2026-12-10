@@ -26,10 +26,17 @@ from crm.security.permissions import Permission
 def apply_interaction_scope(query: Select, user: Principal) -> Select:
     """Restrict an Interaction query to the caller's organisation and sites.
 
-    Service identities never read interaction records; they are rejected here as
-    well as at the route permission layer so a missed dependency cannot leak data.
+    Predicates in order: org_id == user.org_id and deleted_at IS NULL (always),
+    then site_id IN user.site_ids unless the caller is all_sites; an empty site
+    set compiles to false(), so "no sites" hides everything, not nothing.
+
+    The site set itself comes from IAM only (resolve_site_scope); a gateway
+    X-Sites declaration can narrow an org_admin to an explicit subset before
+    this runs, but it can never widen the grant. Service identities never read
+    interaction records and are rejected here as well as at the route layer.
     """
 
+    # org_admin 是唯一的 all_sites 主体：跳过 site_id 谓词，但保留 org_id 与 deleted_at IS NULL，因此可见本组织内全部场地、不可见组织外任何场地。
     if user.is_service:
         raise Forbidden(
             "service identities cannot read interaction records",
@@ -47,6 +54,14 @@ def apply_interaction_scope(query: Select, user: Principal) -> Select:
 
 
 def require_site_in_scope(user: Principal, site_id: uuid.UUID) -> None:
+    """Reject a write aimed at a site the caller cannot reach (403, not 404).
+
+    Reads answer 404 for everything outside the scope, but a caller naming an
+    explicit target site is worth telling why: a forged or mistyped site is a
+    403 site_out_of_scope on org_id alone, so no cross-organisation write can be
+    attempted. The site list itself comes from the IAM grant, not from X-Sites.
+    """
+
     if user.is_service:
         raise Forbidden(
             "service identities cannot write interaction records through user routes",
@@ -61,6 +76,12 @@ def require_site_in_scope(user: Principal, site_id: uuid.UUID) -> None:
 
 
 def get_interaction(session: Session, user: Principal, interaction_id: uuid.UUID) -> Interaction:
+    """Load one record through the scope; every miss is the same 404 payload.
+
+    Another organisation, another site and a nonexistent id are deliberately
+    indistinguishable, so a caller cannot probe which ids exist elsewhere.
+    """
+
     query = apply_interaction_scope(
         select(Interaction).where(Interaction.id == interaction_id), user
     )
