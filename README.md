@@ -11,7 +11,7 @@
 | 身份适配 | [`crm/security/identity.py`](crm/security/identity.py)：网关注入的 `X-User-*` 头，或 `X-Service-*` 机器身份；两者同时出现按 401 拒绝 |
 | 审计 | 创建、更新、删除、批量、合并都写入 `crm_int.interaction_revision`，保留变更字段与快照 |
 | 数据库 | PostgreSQL 16，Alembic 迁移，隔离 schema `crm_int` |
-| 测试 | 141 个用例：77 个矩阵组合 + 13 个场景 + 排障/边界用例；真连 PostgreSQL 16 运行 |
+| 测试 | 143 个用例：77 个矩阵组合 + 13 个场景 + 排障/边界用例；真连 PostgreSQL 16 运行 |
 
 ## 角色与权限
 
@@ -32,6 +32,7 @@
 1. 所有查询先限定 `org_id` 与 `deleted_at IS NULL`。
 2. 非 `org_admin` 再限定 `site_id IN (调用方 X-Sites)`；`X-Sites` 为空时使用 `false()`，不返回任何记录。
 3. `org_admin` 强制 `all_sites=True`，即使请求头只带一个场地，也能读取组织内全部场地。
+   其他角色的 `X-Sites` 只接受 UUID 列表；`*` 仅对 `org_admin` 有效，其他角色携带会被 401 拒绝，避免把通配符当成越权通道。
 4. 范围外记录、跨组织记录、已删除记录、随机 UUID 均返回同一个 404 载荷（`interaction_not_found`），不区分“无权限”与“不存在”。
 5. 显式用 `site_id` 查询范围外场地返回 403 `site_out_of_scope`，而不是空列表，避免把范围过滤误当成无数据。
 6. 关键字检索先套用同一范围查询，再匹配 `subject` / `minutes`；因此范围外记录及其 `snippet` 不会出现在结果中。
@@ -120,12 +121,12 @@ export PGPASSWORD='<from your secret manager>'
 .venv/Scripts/python -m pytest -q
 ```
 
-最近一次本机结果：`141 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出与两轮独立运行日志见 [`docs/checks/`](docs/checks/)。
+最近一次本机结果：`143 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出与两轮独立运行日志见 [`docs/checks/`](docs/checks/)。
 
 覆盖重点：
 
 * YAML 矩阵每一行都由 pytest 参数化执行，并校验“矩阵组合数 = 角色数 × 接口数”，防止漏项。
-* AC2：`sales` 改自己 200、改他人 403 `owner_only`。
+* AC2：`sales` 改/删自己 200/204、改/删他人 403 `owner_only`。
 * AC3：跨场地关键字命中时，结果中既无该记录 ID 也无其 snippet；用未加范围的原始计数做反向对照。
 * AC4：`finance` 对 11 个接口全部 403。
 * `org_admin` 不受场地限制；`service` 只能批量写；`viewer` 只读；跨组织/不存在返回同构 404。
@@ -141,7 +142,7 @@ crm/
   models.py            # Interaction / InteractionRevision
   main.py              # 应用、错误信封、request-id
 alembic/               # 迁移
-tests/                 # 141 个用例
+tests/                 # 143 个用例
 docs/checks/           # 原始运行日志
 ```
 
