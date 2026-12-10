@@ -124,7 +124,7 @@ export PGPASSWORD='<from your secret manager>'
 .venv/Scripts/python -m pytest -q
 ```
 
-最近一次本机结果：`146 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出与两轮独立运行日志见 [`docs/checks/`](docs/checks/)。
+最近一次本机结果：`146 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出、两轮独立运行日志与匿名 codeload 解包重跑（`146 passed in 68.19s`）见 [`docs/checks/`](docs/checks/)。
 
 覆盖重点：
 
