@@ -1,0 +1,16 @@
+# Clean-clone verification (anonymous codeload, no credentials, no network at run time)
+# source: https://codeload.github.com/liaoyuqing/clawhunt-2916-interaction-permissions/tar.gz/afe7c68f6f012601fc286fefeef099f76c91c6fb
+# archive extracted to an isolated directory outside any git checkout
+# command: python scripts/offline_e2e.py
+# database: in-memory SQLite (sqlite:// + StaticPool), no PostgreSQL, no HTTP egress
+[ok] AC1 matrix: 7 roles x 11 endpoints (152 checks)
+[ok] AC1 matrix: declared scenarios (22 checks)
+[ok] AC2 ownership rule (8 checks)
+[ok] AC4 finance denied on every endpoint (22 checks)
+[ok] AC3 search scope and snippets (10 checks)
+[ok] bulk writes are service only (7 checks)
+[ok] merge is org_admin / ops_manager only (11 checks)
+[ok] site scope and X-Sites upper bound (14 checks)
+[ok] empty site set: reads 200+0, detail 404 (14 checks)
+OFFLINE E2E OK (264 checks, 77 role-endpoint combos)
+# exit code: 0
