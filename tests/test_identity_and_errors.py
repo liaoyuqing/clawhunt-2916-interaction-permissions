@@ -162,6 +162,31 @@ def test_unknown_service_read_switch_value_stops_startup(monkeypatch, fresh_sett
     assert "INTERACTION_SERVICE_READ_ENABLED" in str(caught.value)
 
 
+@pytest.mark.parametrize("blank", ["", "   ", "\t"])
+def test_blank_service_read_switch_stops_startup(monkeypatch, fresh_settings, blank):
+    """An explicitly blank switch is a misconfiguration, never the default.
+
+    ``INTERACTION_SERVICE_READ_ENABLED=`` (a deployment template that forgot to
+    fill the last line) previously fell through to the closed default only by
+    accident; here it must stop the process, and the error must name both the
+    variable and the accepted values so the operator can fix it.
+    """
+
+    monkeypatch.setenv("INTERACTION_SERVICE_READ_ENABLED", blank)
+    with pytest.raises(ConfigError) as caught:
+        Settings.from_env()
+    message = str(caught.value)
+    assert "INTERACTION_SERVICE_READ_ENABLED" in message
+    assert "true/false/1/0/yes/no/on/off" in message
+    # The application refuses to start, not just the helper.
+    with pytest.raises(ConfigError):
+        with TestClient(create_app()):
+            pass
+
+    monkeypatch.delenv("INTERACTION_SERVICE_READ_ENABLED")
+    assert Settings.from_env().service_read_enabled is False
+
+
 def test_service_with_read_enabled_sees_its_own_org_only(
     monkeypatch, fresh_settings, client, db_session
 ):

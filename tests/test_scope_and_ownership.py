@@ -6,6 +6,7 @@ seeded with a separate session so scoping is exercised against real SQL.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
 
@@ -110,17 +111,19 @@ def test_ops_manager_and_org_admin_may_change_any_record(client, db_session):
     assert response.status_code == 200
 
 
-def test_ac3_search_never_returns_out_of_scope_record_or_snippet(client, db_session):
-    in_scope = insert_interaction(
-        db_session,
-        site=SITE_A1,
-        minutes="zebra-in-scope: member asked about desk capacity",
-    )
-    out_of_scope = insert_interaction(
-        db_session,
-        site=SITE_B1,
-        minutes="zebra-cross-site: confidential briefing in another venue",
-    )
+def test_ac3_search_text_has_in_scope_mark_and_no_out_of_scope_mark(client, db_session):
+    in_scope = insert_interaction(db_session, site=SITE_A1)
+    out_of_scope = insert_interaction(db_session, site=SITE_B1)
+    # One marker per row, suffixed with the row id, so a leaked snippet is
+    # detected by substring containment on the serialised response: the
+    # in-scope marker must be there (positive control), the out-of-scope one
+    # must not.
+    in_marker = f"IN_SCOPE_MARK_{in_scope.id.hex[:12]}"
+    out_marker = f"OUT_OF_SCOPE_MARK_{out_of_scope.id.hex[:12]}"
+    in_scope.minutes = f"zebra {in_marker} member asked about desk capacity"
+    out_of_scope.minutes = f"zebra {out_marker} confidential briefing in another venue"
+    db_session.commit()
+
     # Negative control: without the scope filter the keyword does match both
     # rows, so the missing row below is a real scope decision, not an empty table.
     raw_count = db_session.scalar(
@@ -135,12 +138,14 @@ def test_ac3_search_never_returns_out_of_scope_record_or_snippet(client, db_sess
     )
     assert response.status_code == 200
     payload = response.json()
+    text = json.dumps(payload)
     assert payload["total"] == 1
     assert [item["id"] for item in payload["items"]] == [str(in_scope.id)]
-    assert "zebra-in-scope" in payload["items"][0]["snippet"]
+    assert in_marker in payload["items"][0]["snippet"]
+    assert f"IN_SCOPE_MARK_{in_scope.id.hex[:12]}" in text
+    assert f"OUT_OF_SCOPE_MARK_{out_of_scope.id.hex[:12]}" not in text
+    assert f"OUT_OF_SCOPE_MARK_{out_of_scope.id.hex[:12]}" not in response.text
     assert str(out_of_scope.id) not in response.text
-    assert "zebra-cross-site" not in response.text
-    assert "confidential briefing" not in response.text
 
 
 def test_ac4_finance_is_403_on_every_interaction_endpoint(client, db_session):

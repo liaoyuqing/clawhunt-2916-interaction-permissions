@@ -1,0 +1,4 @@
+# local run (round 12, defect fix)  2026-12-11 17:56 +08:00
+# Python 3.11.9
+=== python -m compileall -q crm scripts tests ===
+exit code: 0

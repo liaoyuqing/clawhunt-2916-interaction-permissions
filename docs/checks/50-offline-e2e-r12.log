@@ -1,0 +1,17 @@
+# local run (round 12, defect fix)  2026-12-11 17:56 +08:00
+# Python 3.11.9
+# cwd: repo-r12 source tree
+# in-memory SQLite + real FastAPI app + starlette TestClient
+=== python scripts/offline_e2e.py ===
+[ok] AC1 matrix: 7 roles x 12 endpoints (163 checks)
+[ok] AC1 matrix: declared scenarios (22 checks)
+[ok] AC2 ownership rule (8 checks)
+[ok] AC4 finance denied on every endpoint (24 checks)
+[ok] AC3 search scope and snippets (13 checks)
+[ok] bulk writes are service only (7 checks)
+[ok] service read switch: off 403, on org-bound 200 (9 checks)
+[ok] merge is org_admin / ops_manager only (11 checks)
+[ok] site scope and X-Sites upper bound (14 checks)
+[ok] empty site set: reads 200+0, detail 404 (14 checks)
+OFFLINE E2E OK (289 checks, 84 role-endpoint combos)
+exit code: 0

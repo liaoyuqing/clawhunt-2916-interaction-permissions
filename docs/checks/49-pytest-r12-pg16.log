@@ -1,0 +1,10 @@
+# local run (round 12, defect fix)  2026-12-11 17:56 +08:00
+# Python 3.11.9
+# cwd: repo-r12 source tree
+# PostgreSQL 16.16 (direct connection), database vf_2916_check, schema crm_int
+=== INTERACTION_DATABASE_URL (password masked) python -m pytest -q ===
+........................................................................ [ 36%]
+........................................................................ [ 73%]
+.....................................................                    [100%]
+197 passed in 88.99s (0:01:28)
+exit code: 0

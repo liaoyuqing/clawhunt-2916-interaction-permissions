@@ -1,0 +1,6 @@
+# local run (round 12, defect fix)  2026-12-11 17:56 +08:00
+# Python 3.11.9
+=== python scripts/selfcheck_offline.py ===
+[ok] ... 47 static invariants ...
+OFFLINE SELF-CHECK OK (48 checks)
+exit code: 0

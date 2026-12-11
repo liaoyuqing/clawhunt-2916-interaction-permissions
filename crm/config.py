@@ -25,20 +25,26 @@ def _positive_int(name: str, default: int) -> int:
 
 
 def _flag(name: str, default: bool) -> bool:
-    """Parse a boolean switch; an unrecognised value is a startup error.
+    """Parse a boolean switch; only an absent variable falls back to ``default``.
 
-    Read permissions are never inferred from a typo: "ture" must stop the
-    process instead of quietly keeping the closed default.
+    A variable that is present but blank is a misconfiguration, not a request
+    for the default: ``INTERACTION_SERVICE_READ_ENABLED=`` (an empty value in a
+    deployment template) must stop the process, otherwise the security switch
+    would silently fail open. An unrecognised value such as "ture" is refused
+    for the same reason.
     """
 
-    raw = os.environ.get(name, "").strip().lower()
-    if not raw:
+    raw = os.environ.get(name)
+    if raw is None:
         return default
-    if raw in ("1", "true", "yes", "on"):
+    value = raw.strip().lower()
+    if value in ("1", "true", "yes", "on"):
         return True
-    if raw in ("0", "false", "no", "off"):
+    if value in ("0", "false", "no", "off"):
         return False
-    raise ConfigError(f"{name} must be true or false")
+    raise ConfigError(
+        f"{name} must be one of true/false/1/0/yes/no/on/off, got {raw!r}"
+    )
 
 
 @dataclass(frozen=True)

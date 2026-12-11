@@ -11,7 +11,9 @@ route through starlette's TestClient. It runs
   scope (AC3), bulk service-only, merge roles, org_admin site freedom, and the
   empty site set semantics (200 + 0 rows for reads, 404 for detail/history).
 
-Usage:  python scripts/offline_e2e.py      (zero external dependencies)
+Usage:  python scripts/offline_e2e.py      (needs the runtime dependencies from
+requirements.txt: fastapi, starlette, SQLAlchemy and pydantic - no database, no
+network and no container are required)
 
 Fixtures and identity constants come from ``tests/helpers.py`` so the offline
 check and the PostgreSQL suite cannot drift apart.
@@ -19,6 +21,7 @@ check and the PostgreSQL suite cannot drift apart.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import uuid
@@ -44,7 +47,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from crm import db as db_module  # noqa: E402
-from crm.config import get_settings  # noqa: E402
+from crm.config import ConfigError, Settings, get_settings  # noqa: E402
 from crm.models import Base, Interaction, InteractionRevision  # noqa: E402
 from crm.permissions.loader import load_matrix  # noqa: E402
 from crm.security import identity  # noqa: E402
@@ -293,33 +296,42 @@ def run_search_scope(client, session) -> None:
     """AC3: search never leaks a record - or its snippet - from outside scope."""
 
     reset(session)
-    inside = insert_interaction(
-        session, owner=OTHER_USER, site=SITE_A1, subject="needle inside scope"
-    )
-    outside_site = insert_interaction(
-        session, owner=OTHER_USER, site=SITE_B1, subject="needle other site"
-    )
-    outside_org = insert_interaction(
-        session, owner=OTHER_USER, org=ORG_B, site=SITE_B1, subject="needle other org"
-    )
+    inside = insert_interaction(session, owner=OTHER_USER, site=SITE_A1)
+    outside_site = insert_interaction(session, owner=OTHER_USER, site=SITE_B1)
+    outside_org = insert_interaction(session, owner=OTHER_USER, org=ORG_B, site=SITE_B1)
+    # One marker per row, derived from the row id: the in-scope marker proves the
+    # response body really carries snippet text (positive control), and the two
+    # outside markers are the exact strings that must never appear in it.
+    in_marker = f"IN_SCOPE_SNIPPET_{inside.id.hex[:12]}"
+    outside_site_marker = f"OUT_OF_SCOPE_SNIPPET_{outside_site.id.hex[:12]}"
+    outside_org_marker = f"OUT_OF_SCOPE_SNIPPET_{outside_org.id.hex[:12]}"
+    inside.minutes = f"needle {in_marker} member asked about desk capacity"
+    outside_site.minutes = f"needle {outside_site_marker} confidential briefing"
+    outside_org.minutes = f"needle {outside_org_marker} confidential briefing"
+    session.commit()
 
     response = client.get(f"{PREFIX}/search", headers=headers_for("sales"), params={"q": "needle"})
     check(status(response) == 200, f"search as sales: {status(response)} {response.text}")
     body = response.json()
+    payload = json.dumps(body)
     ids = {item["id"] for item in body["items"]}
     check(str(inside.id) in ids, "in-scope record missing from search")
     check(str(outside_site.id) not in ids, "search leaked a record from another site")
     check(str(outside_org.id) not in ids, "search leaked a record from another organisation")
     check(body["total"] == 1, f"expected exactly 1 hit, got {body['total']}")
-    for item in body["items"]:
-        check("other site" not in item["snippet"], "snippet leaked out-of-scope text")
-        check("other org" not in item["snippet"], "snippet leaked out-of-org text")
+    # The assertion is on the serialised response, not on a count: a leaked
+    # snippet fails here even when the item list itself is already filtered.
+    check(in_marker in payload, "in-scope snippet marker missing from the response")
+    check(outside_site_marker not in payload, "snippet leaked text from another site")
+    check(outside_org_marker not in payload, "snippet leaked text from another organisation")
+    for marker, label in ((outside_site_marker, "site"), (outside_org_marker, "org")):
+        check(marker not in response.text, f"raw response leaked an out-of-scope {label} marker")
 
     # Counter-evidence: the rows really exist, so the filtering is a scope
     # decision and not an empty table. This count bypasses apply_interaction_scope.
     with session.get_bind().connect() as connection:
         rows = connection.execute(
-            text("SELECT count(*) FROM crm_int.interaction WHERE subject LIKE 'needle%'")
+            text("SELECT count(*) FROM crm_int.interaction WHERE minutes LIKE 'needle%'")
         ).scalar_one()
     check(rows == 3, f"raw SQL should see 3 needle rows, saw {rows}")
 
@@ -406,6 +418,24 @@ def run_service_read_switch(client, session) -> None:
         os.environ.pop("INTERACTION_SERVICE_READ_ENABLED", None)
         get_settings.cache_clear()
 
+    # An explicitly blank switch is a startup error, not another spelling of
+    # "use the default": failing open on INTERACTION_SERVICE_READ_ENABLED= is
+    # exactly the bug this check exists to prevent from coming back.
+    os.environ["INTERACTION_SERVICE_READ_ENABLED"] = ""
+    try:
+        get_settings.cache_clear()
+        try:
+            Settings.from_env()
+        except ConfigError as exc:
+            check(
+                "INTERACTION_SERVICE_READ_ENABLED" in str(exc),
+                f"blank switch error must name the variable: {exc}",
+            )
+        else:
+            check(False, "an explicitly blank INTERACTION_SERVICE_READ_ENABLED was accepted")
+    finally:
+        os.environ.pop("INTERACTION_SERVICE_READ_ENABLED", None)
+        get_settings.cache_clear()
 
 def run_merge(client, session) -> None:
     """Merge is org_admin and ops_manager only; everyone else is 403."""

@@ -11,7 +11,7 @@
 | 身份适配 | [`crm/security/identity.py`](crm/security/identity.py)：网关注入的 `X-User-*` 头（必须带 `X-Gateway-Token`），或 `X-Service-*` 机器身份；两者同时出现按 401 拒绝。两个密钥都用 `hmac.compare_digest` 常数时间比较 |
 | 审计 | 创建、更新、删除、批量、合并都写入 `crm_int.interaction_revision`，保留变更字段与快照 |
 | 数据库 | PostgreSQL 16，Alembic 迁移，隔离 schema `crm_int` |
-| 测试 | 194 个用例：84 个矩阵组合 + 13 个场景 + 范围/归属/批量/合并/身份/X-Sites 上界/空站点集合/service 读取开关等边界用例；真连 PostgreSQL 16 运行。另有两个不连库的脚本：`scripts/offline_e2e.py`（285 项断言，含 84 组合的端到端 HTTP 复验）与 `scripts/selfcheck_offline.py`（48 项静态自检） |
+| 测试 | 197 个用例：84 个矩阵组合 + 13 个场景 + 范围/归属/批量/合并/身份/X-Sites 上界/空站点集合/service 读取开关等边界用例；真连 PostgreSQL 16 运行。另有两个不连库的脚本：`scripts/offline_e2e.py`（289 项断言，含 84 组合的端到端 HTTP 复验）与 `scripts/selfcheck_offline.py`（48 项静态自检）；两者都只用项目依赖（fastapi/starlette/SQLAlchemy），不连库、不联网 |
 
 ## 角色与权限
 
@@ -37,7 +37,7 @@
 | --- | --- | --- |
 | `INTERACTION_SERVICE_READ_ENABLED` | `false` | `true` 时 service 身份获得 `crm.interaction.read`，范围固定为本组织全部场地（组织级只读同步身份），跨组织仍 404；写路由仍要求 `crm.interaction.write`，service 不持有，因此改/删/建仍 403。矩阵 YAML 不随开关变化，默认口径不变 |
 
-开关在 `crm.config.Settings` 解析，非法值（如 `ture`）直接 `ConfigError` 启动失败，不静默放行。
+开关在 `crm.config.Settings` 解析，只接受 `true/false/1/0/yes/no/on/off`（忽略大小写与首尾空白）；**只有变量未设置时才用默认 `false`**，显式留空（`INTERACTION_SERVICE_READ_ENABLED=`）或写错（如 `ture`）都直接 `ConfigError` 启动失败，不静默放行。
 
 ## 数据范围规则
 
@@ -112,7 +112,7 @@ export INTERACTION_SERVICE_TOKEN='<service secret from your secret manager>'
 | `INTERACTION_IDENTITY_MODE` | 否 | `gateway` | 默认 `gateway`，校验 `X-Gateway-Token`；`dev` 仅本机联调，且 `APP_ENV=production` 时启动失败 |
 | `INTERACTION_GATEWAY_TOKEN` | gateway 模式 | 空 | 只从环境变量读取，仓库内无字面量；gateway 模式下**未配置则启动失败**（`ConfigError`，失败关闭）；运行时以 `hmac.compare_digest` 比较，缺失/错误一律 401 |
 | `INTERACTION_SERVICE_TOKEN` | 使用批量接口时 | 空 | 常数时间比较；空值失败关闭 |
-| `INTERACTION_SERVICE_READ_ENABLED` | 否 | `false` | 是否给 service 身份 `crm.interaction.read`；默认关闭（fail closed），只有 `true` 才开启且仍受组织谓词约束，写权限不受影响；非 true/false/1/0/yes/no/on/off 的值在启动时 `ConfigError` |
+| `INTERACTION_SERVICE_READ_ENABLED` | 否 | `false` | 是否给 service 身份 `crm.interaction.read`；默认关闭（fail closed），只有 `true` 才开启且仍受组织谓词约束，写权限不受影响；只有未设置时才取默认，空串/纯空白/未知值（如 `ture`）一律启动时 `ConfigError` 并写明允许值 |
 | `INTERACTION_MAX_BULK_ITEMS` | 否 | 100 | 批量上限，超出 422 `bulk_limit_exceeded` |
 | `INTERACTION_DUPLICATE_WINDOW_MINUTES` | 否 | 1440 | 重复分组默认窗口 |
 | `INTERACTION_MAX_PAGE_SIZE` | 否 | 100 | 分页上限 |
@@ -132,13 +132,13 @@ curl -s http://127.0.0.1:8000/api/v1/interactions \
 
 ## 测试
 
-三条命令分工明确，第一条是评审首选入口（零外部依赖即可验完 AC1–AC4）：
+三条命令分工明确，第一条是评审首选入口（装好项目依赖即可验完 AC1–AC4，不必连库、不必联网）：
 
 | 命令 | 依赖 | 覆盖什么 |
 | --- | --- | --- |
-| `python scripts/offline_e2e.py` | 无。内存 SQLite + 真实 FastAPI app + `TestClient` | 84 个角色×接口组合与 AC1–AC4，全部走真实 HTTP 栈 |
-| `python scripts/selfcheck_offline.py` | 无 | 静态不变量（矩阵/YAML/头解析/令牌比较）。**不含 HTTP 行为，不是 AC 验证器** |
-| `python scripts/run_pytest.py` | PostgreSQL 16（见下） | 194 个用例，额外覆盖迁移、并发与 PG 类型语义 |
+| `python scripts/offline_e2e.py` | 项目依赖 `requirements.txt`（fastapi / starlette / SQLAlchemy / pydantic）；不连数据库、不联网、不起容器 | 84 个角色×接口组合与 AC1–AC4，全部走真实 HTTP 栈 |
+| `python scripts/selfcheck_offline.py` | 项目依赖 `requirements.txt`（PyYAML / SQLAlchemy）；不连数据库、不联网 | 静态不变量（矩阵/YAML/头解析/令牌比较）。**不含 HTTP 行为，不是 AC 验证器** |
+| `python scripts/run_pytest.py` | 项目依赖 + PostgreSQL 16（见下） | 197 个用例，额外覆盖迁移、并发与 PG 类型语义 |
 
 AC 与离线断言一一对应，数字即末行断言计数：
 
@@ -146,18 +146,20 @@ AC 与离线断言一一对应，数字即末行断言计数：
 | --- | --- | --- |
 | AC1 | 7 角色 × 12 接口逐格比对状态码 + 13 个声明场景 | `[ok] AC1 matrix: 7 roles x 12 endpoints (163 checks)` / `[ok] AC1 matrix: declared scenarios (22 checks)` |
 | AC2 | `sales` 改他人 403 `owner_only`、改自己 200 | `[ok] AC2 ownership rule (8 checks)` |
-| AC3 | 范围外记录与 snippet 均不出现 | `[ok] AC3 search scope and snippets (10 checks)` |
+| AC3 | 范围内记录 `IN_SCOPE_SNIPPET_*` 标记必须在，范围外记录 `OUT_OF_SCOPE_SNIPPET_*` 标记必须不在（断言在 JSON 序列化后的响应文本上） | `[ok] AC3 search scope and snippets (13 checks)` |
 | AC4 | `finance` 12 个接口全 403 | `[ok] AC4 finance denied on every endpoint (24 checks)` |
 
-末行 `OFFLINE E2E OK (285 checks, 84 role-endpoint combos)`、退出码 0 即为全部通过。
+末行 `OFFLINE E2E OK (289 checks, 84 role-endpoint combos)`、退出码 0 即为全部通过。
 
 ```bash
-python scripts/offline_e2e.py    # 零外部依赖：内存 SQLite + 真实 FastAPI app + TestClient
-docker compose up -d --wait postgres
-python scripts/run_pytest.py     # 需要 PostgreSQL 16，见下
+python -m venv .venv && . .venv/bin/activate   # Windows: .venv\\Scripts\\activate
+pip install -r requirements.txt                 # fastapi / starlette / SQLAlchemy / pydantic
+python scripts/offline_e2e.py                   # 不连数据库、不联网、不起容器
+docker compose up -d --wait postgres            # 仅 pytest 需要 PostgreSQL 16
+python scripts/run_pytest.py
 ```
 
-`scripts/offline_e2e.py` 用内存 SQLite（`StaticPool` 保持单一连接）建表、挂上真实 `crm.main:app`，通过 starlette `TestClient` 走完整 HTTP 栈：84 个角色×接口组合逐一比对 YAML 期望状态码，再跑归属（AC2）、`finance` 全 403（AC4）、检索范围与 snippet（AC3）、批量仅 service、service 读取开关（默认关 403，开启后组织级只读且跨组织 404）、合并仅 `org_admin`/`ops_manager`、`org_admin` 不受场地限制、空站点集合语义等场景，末行打印 `OFFLINE E2E OK (285 checks, 84 role-endpoint combos)`。模型层的 JSONB 列用 `JSON().with_variant(JSONB, "postgresql")` 做方言自适应，因此 SQLite 能建同样的表，而生产 DDL 与 Alembic 迁移不变。
+`scripts/offline_e2e.py` 用内存 SQLite（`StaticPool` 保持单一连接）建表、挂上真实 `crm.main:app`，通过 starlette `TestClient` 走完整 HTTP 栈：84 个角色×接口组合逐一比对 YAML 期望状态码，再跑归属（AC2）、`finance` 全 403（AC4）、检索范围与 snippet（AC3）、批量仅 service、service 读取开关（默认关 403，开启后组织级只读且跨组织 404，显式空串启动失败）、合并仅 `org_admin`/`ops_manager`、`org_admin` 不受场地限制、空站点集合语义等场景，末行打印 `OFFLINE E2E OK (289 checks, 84 role-endpoint combos)`。它依赖的是项目自身依赖（fastapi/starlette/SQLAlchemy），不连数据库、不联网、不起容器。模型层的 JSONB 列用 `JSON().with_variant(JSONB, "postgresql")` 做方言自适应，因此 SQLite 能建同样的表，而生产 DDL 与 Alembic 迁移不变。
 
 pytest 需要一个可清空的 PostgreSQL 16 数据库。`tests/conftest.py` 每次会话删除并重建 schema `crm_int`（同时清理 `public.alembic_version`，避免第二次运行误判迁移已到 head），再执行 `alembic upgrade head`。仓库自带 `docker compose` 片段可一条命令起库：
 
@@ -169,16 +171,16 @@ python -m pytest -q
 
 `scripts/run_pytest.py` 是同一条命令的包装：它用 `INTERACTION_DATABASE_URL`，或 `PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`（默认值即上面 compose 发布的回环地址、5432、postgres、postgres）组装 DSN，再执行 `pytest -q`；`INTERACTION_IDENTITY_MODE` 默认取 `dev`（仅本机联调）。
 
-最近一次本机结果：`194 passed`（PostgreSQL 16，schema `crm_int`；原始输出见 `docs/checks/44-pytest-r10-local-pg16.log`，退出码 0）。历史原始输出见 [`docs/checks/`](docs/checks/)；其中 `docs/checks/47-anon-codeload-r10.log` 是把匿名 codeload 归档解包后重跑三个脚本的原始输出（selfcheck 48 checks、offline e2e 285 checks / 84 combos、pytest 194 passed）。
+最近一次本机结果：`197 passed`（PostgreSQL 16.16，schema `crm_int`；原始输出见 `docs/checks/49-pytest-r12-pg16.log`，退出码 0）。历史原始输出见 [`docs/checks/`](docs/checks/)；其中 `docs/checks/53-anon-codeload-r12.log` 是把匿名 codeload 归档解包后重跑三个脚本的原始输出（selfcheck 48 checks、offline e2e 289 checks / 84 combos、pytest 197 passed），`docs/checks/54-alembic-cycle-r12.log` 是 `upgrade head → current → downgrade base → upgrade head` 全循环的原始输出（每步退出码 0）。
 
 覆盖重点：
 
 * YAML 矩阵每一行都由 pytest 参数化执行，并校验“矩阵组合数 = 角色数 × 接口数”，防止漏项。
 * AC2：`sales` 改/删自己 200/204、改/删他人 403 `owner_only`。
-* AC3：跨场地关键字命中时，结果中既无该记录 ID 也无其 snippet；用未加范围的原始计数做反向对照。
+* AC3：跨场地关键字命中时，结果中既无该记录 ID 也无其 snippet。两条记录各带一个由自身 id 派生的正文标记（`IN_SCOPE_SNIPPET_*` / `OUT_OF_SCOPE_SNIPPET_*`），断言是“范围内标记必须在、范围外标记必须不在”的字符串包含判断，跑在 JSON 序列化后的响应文本上，而不是只看 `total`；另用未加范围的原始计数做反向对照。
 * AC4：`finance` 对 12 个接口全部 403。
 * `org_admin` 不受场地限制；`service` 只能批量写；`viewer` 只读；跨组织/不存在返回同构 404。
-* 安全回归：带合法用户头但缺 `X-Gateway-Token` → 401；默认模式不接受头部身份；`APP_ENV=production` + `dev` 启动失败；gateway 模式未配置 `INTERACTION_GATEWAY_TOKEN` 时启动失败（不静默信任任何请求头）。
+* 安全回归：带合法用户头但缺 `X-Gateway-Token` → 401；默认模式不接受头部身份；`APP_ENV=production` + `dev` 启动失败；gateway 模式未配置 `INTERACTION_GATEWAY_TOKEN` 时启动失败（不静默信任任何请求头）；`INTERACTION_SERVICE_READ_ENABLED` 显式留空（`""` / 纯空白）或写错都 `ConfigError` 且应用不启动，只有变量未设置才取默认 `false`。
 * 常数时间比较：用记录型 `hmac.compare_digest` 桩证明前缀不同、后缀不同、等长首尾不同、全不同长度的令牌都只经过一次比较并产出同一条 `invalid gateway token`；缺失头在比较前即 401。
 * `X-Sites` 上界：`tests/test_sites_upper_bound.py` 参数化覆盖 2 个合法收窄、7 个越界声明（跨组织场地、混入合法场地的越界、`*`、纯文本、非 UUID、未授权的随机场地、形式合法但未下发）、200 条超长声明，以及跨组织调用方与 service 身份。
 * 空站点集合语义：3 个空声明（`""`、`" , "`、`",,,"`）对读路径返回 200 + 0 条，详情与历史返回 404 `interaction_not_found`；受场地约束角色不会因为“没有场地”被升级成 403。
@@ -202,8 +204,8 @@ crm/
   models.py            # Interaction / InteractionRevision
   main.py              # 应用、错误信封、request-id
 alembic/               # 迁移
-tests/                 # 194 个用例
-scripts/               # offline_e2e.py（SQLite 端到端）/ selfcheck_offline.py（静态自检），均不连库、不联网；run_pytest.py 连 PostgreSQL 16 跑 pytest
+tests/                 # 197 个用例
+scripts/               # offline_e2e.py（SQLite 端到端）/ selfcheck_offline.py（静态自检），均不连库、不联网，但需先装 requirements.txt；run_pytest.py 连 PostgreSQL 16 跑 pytest
 docs/checks/           # 原始运行日志
 ```
 
