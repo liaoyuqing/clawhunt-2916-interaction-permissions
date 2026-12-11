@@ -139,7 +139,7 @@ python -m pytest -q
 
 `scripts/run_pytest.py` 是同一条命令的包装：它用 `INTERACTION_DATABASE_URL`，或 `PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`（默认值即上面 compose 发布的回环地址、5432、postgres、postgres）组装 DSN，再执行 `pytest -q`；`INTERACTION_IDENTITY_MODE` 默认取 `dev`（仅本机联调）。
 
-最近一次本机结果：`191 passed`（PostgreSQL 16，schema `crm_int`；两轮独立运行的原始输出见 `docs/checks/38-pytest-r8-local-pg16.log` 与 `docs/checks/39-pytest-r8-round2.log`，退出码均为 0）。历史原始输出与匿名 codeload 解包重跑见 [`docs/checks/`](docs/checks/)。
+最近一次本机结果：`191 passed`（PostgreSQL 16，schema `crm_int`；两轮独立运行的原始输出见 `docs/checks/38-pytest-r8-local-pg16.log` 与 `docs/checks/39-pytest-r8-round2.log`，退出码均为 0）。历史原始输出见 [`docs/checks/`](docs/checks/)；其中 `docs/checks/43-anon-codeload-r8.log` 是把匿名 codeload 归档解包后重跑三个脚本的原始输出（selfcheck 48 checks、offline e2e 277 checks / 84 combos、pytest 191 passed）。
 
 覆盖重点：
 

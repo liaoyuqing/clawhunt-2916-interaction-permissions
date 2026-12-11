@@ -1,0 +1,77 @@
+# anonymous codeload rerun (round 8)
+# source: https://codeload.github.com/liaoyuqing/clawhunt-2916-interaction-permissions/tar.gz/refs/heads/main
+# archive extracted file count at download time: 85 (this log file itself was added to the repo afterwards)
+# refs/heads/main commit_sha at download time: 30a885c035a5b54f10de5e602fcd29958e15f27f
+# local PostgreSQL 16 on 127.0.0.1:5432, database vf_2916_r8_anon, schema crm_int
+
+=== python scripts/selfcheck_offline.py ===
+[ok] interaction.yaml exposes the seven IAM roles
+[ok] interaction.yaml declares twelve endpoints
+[ok] interaction.yaml declares 84 role x endpoint combinations
+[ok] every endpoint carries an expectation for every role
+[ok] role org_admin permissions match crm/security/permissions.py
+[ok] role ops_manager permissions match crm/security/permissions.py
+[ok] role account_manager permissions match crm/security/permissions.py
+[ok] role sales permissions match crm/security/permissions.py
+[ok] role finance permissions match crm/security/permissions.py
+[ok] role viewer permissions match crm/security/permissions.py
+[ok] role service permissions match crm/security/permissions.py
+[ok] sales scope filters org_id
+[ok] sales scope filters deleted_at
+[ok] sales scope filters site_id IN
+[ok] org_admin scope filters org_id
+[ok] org_admin scope filters deleted_at
+[ok] org_admin scope has no site_id restriction
+[ok] empty site list compiles to a false predicate
+[ok] empty site list has no site_id IN clause
+[ok] service principal is forbidden by apply_interaction_scope
+[ok] missing X-User-Id is 401
+[ok] malformed X-User-Id UUID is 401
+[ok] missing X-Org-Id is 401
+[ok] user and service headers together are 401
+[ok] org_admin resolves to all_sites without an IAM grant
+[ok] a caller with no IAM grant gets an empty site list
+[ok] a caller with no IAM grant is not all_sites
+[ok] an empty site list hides every record
+[ok] a grant for another organisation is ignored
+[ok] gateway token missing from request is 401
+[ok] gateway token unset on server is 401
+[ok] wrong gateway token is 401
+[ok] correct gateway token is accepted
+[ok] service token unset on server is 401
+[ok] wrong service token is 401
+[ok] prefix-differing token is rejected
+[ok] suffix-differing token is rejected
+[ok] embedded-differing token is rejected
+[ok] identical token is accepted
+[ok] empty candidate is rejected
+[ok] empty expectation is rejected
+[ok] gateway rejection of 'gateway-secre' is 401
+[ok] gateway rejection of 'gateway-secretx' is 401
+[ok] gateway rejection of 'xgateway-secret' is 401
+[ok] gateway rejection of 'gateway-secreT' is 401
+[ok] identity mode defaults to gateway
+[ok] gateway mode refuses to start without a configured token
+[ok] production refuses header-only development mode
+OFFLINE SELF-CHECK OK (48 checks)
+exit code: 0
+
+=== python scripts/offline_e2e.py ===
+[ok] AC1 matrix: 7 roles x 12 endpoints (163 checks)
+[ok] AC1 matrix: declared scenarios (22 checks)
+[ok] AC2 ownership rule (8 checks)
+[ok] AC4 finance denied on every endpoint (24 checks)
+[ok] AC3 search scope and snippets (10 checks)
+[ok] bulk writes are service only (7 checks)
+[ok] merge is org_admin / ops_manager only (11 checks)
+[ok] site scope and X-Sites upper bound (14 checks)
+[ok] empty site set: reads 200+0, detail 404 (14 checks)
+OFFLINE E2E OK (277 checks, 84 role-endpoint combos)
+exit code: 0
+
+=== python -m pytest -q ===
+........................................................................ [ 37%]
+........................................................................ [ 75%]
+...............................................                          [100%]
+191 passed in 23.71s
+exit code: 0
