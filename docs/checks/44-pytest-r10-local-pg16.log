@@ -1,7 +1,7 @@
-﻿# local run (round 10)  2026-12-11 14:18:55 +08:00 # Python 3.11.9 # source tree: repo-r10 local checkout # local PostgreSQL 16 on 127.0.0.1:5432, database crm_r10_2916, schema crm_int 
+# local run (round 10)  2026-12-11 14:29:59 +08:00 # Python 3.11.9 # source tree: repo-r10 local checkout (commit cdfcef7) # local PostgreSQL 16 on 127.0.0.1:5432, database crm_r10_2916, schema crm_int 
 === INTERACTION_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/crm_r10_2916 python -m pytest -q ===
 ........................................................................ [ 37%]
 ........................................................................ [ 74%]
 ..................................................                       [100%]
-194 passed in 58.13s
+194 passed in 15.09s
 exit code: 0
