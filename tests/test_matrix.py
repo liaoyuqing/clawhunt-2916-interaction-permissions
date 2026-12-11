@@ -1,7 +1,7 @@
 """AC1: run every combination declared in crm/permissions/matrix/interaction.yaml.
 
-The YAML file lists an expected status for all seven roles on all eleven
-endpoints (77 combinations), plus scenario cases where ownership or site scope
+The YAML file lists an expected status for all seven roles on all twelve
+endpoints (84 combinations), plus scenario cases where ownership or site scope
 changes the outcome. The runtime role mapping is compared with the YAML so a
 permission change cannot land without a matching test expectation.
 """
@@ -84,14 +84,14 @@ def call(client, endpoint: dict, role: str, fixture: dict):
 
 
 def test_matrix_has_every_role_endpoint_combination() -> None:
-    assert len(ENDPOINTS) == 11, [endpoint["name"] for endpoint in ENDPOINTS]
+    assert len(ENDPOINTS) == 12, [endpoint["name"] for endpoint in ENDPOINTS]
     assert len(ROLES) == 7
-    assert len({endpoint["name"] for endpoint in ENDPOINTS}) == 11
+    assert len({endpoint["name"] for endpoint in ENDPOINTS}) == 12
     combinations = 0
     for endpoint in ENDPOINTS:
         assert set(endpoint["expected"]) == set(ROLES), endpoint["name"]
         combinations += len(endpoint["expected"])
-    assert combinations == 77
+    assert combinations == 84
     assert len(SCENARIOS) >= 13
 
 
@@ -147,4 +147,4 @@ def test_endpoint_surface_matches_matrix(client) -> None:
     # The method/path pair alone does not prove both verbs exist on the collection.
     assert ("POST", PREFIX) in operations
     assert ("GET", PREFIX) in operations
-    assert len(operations) == 11
+    assert len(operations) == 12

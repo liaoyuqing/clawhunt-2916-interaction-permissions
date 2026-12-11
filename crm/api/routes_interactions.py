@@ -1,4 +1,4 @@
-"""Interaction endpoints (11 routes, all behind the permission matrix)."""
+"""Interaction endpoints (12 operations, all behind the permission matrix)."""
 
 from __future__ import annotations
 
@@ -30,6 +30,11 @@ ReadDep = Annotated[Principal, Depends(require_permission(Permission.READ))]
 WriteDep = Annotated[Principal, Depends(require_permission(Permission.WRITE))]
 MergeDep = Annotated[Principal, Depends(require_permission(Permission.MERGE))]
 ServiceDep = Annotated[Principal, Depends(require_service)]
+
+
+@router.get("/stats")
+def interaction_statistics(principal: ReadDep, session: SessionDep):
+    return service.statistics(session, principal)
 
 
 @router.get("")

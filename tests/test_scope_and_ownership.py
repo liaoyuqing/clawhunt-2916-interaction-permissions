@@ -155,6 +155,7 @@ def test_ac4_finance_is_403_on_every_interaction_endpoint(client, db_session):
             params={"contact_id": str(CONTACT_1)},
         ),
         client.get(f"{PREFIX}/duplicates", headers=headers),
+        client.get(f"{PREFIX}/stats", headers=headers),
         client.get(f"{PREFIX}/{record.id}", headers=headers),
         client.get(f"{PREFIX}/{record.id}/history", headers=headers),
         client.post(
@@ -190,7 +191,7 @@ def test_ac4_finance_is_403_on_every_interaction_endpoint(client, db_session):
             json={"target_id": str(record.id), "source_ids": [str(uuid.uuid4())]},
         ),
     ]
-    assert [response.status_code for response in calls] == [403] * 11
+    assert [response.status_code for response in calls] == [403] * 12
 
 
 def test_org_admin_is_not_limited_by_site(client, db_session):
@@ -402,3 +403,24 @@ def test_duplicate_groups_exclude_out_of_scope_records(client, db_session):
 
     admin = client.get(f"{PREFIX}/duplicates", headers=headers_for("org_admin"))
     assert admin.json()["groups"][0]["count"] == 3
+
+def test_stats_counts_only_records_in_scope(client, db_session):
+    """A1 has two, B1 one; a sales user in A1 must see 2 and never infer B1."""
+
+    insert_interaction(db_session, site=SITE_A1, kind="meeting")
+    insert_interaction(db_session, site=SITE_A1, kind="call")
+    insert_interaction(db_session, site=SITE_B1, kind="meeting")
+
+    raw = db_session.scalar(select(func.count()).select_from(Interaction))
+    assert raw == 3  # negative control: the third row really exists
+
+    sales = client.get(f"{PREFIX}/stats", headers=headers_for("sales"))
+    assert sales.status_code == 200
+    assert sales.json()["total"] == 2
+    assert sales.json()["by_kind"]["meeting"] == 1
+    assert sales.json()["by_kind"]["call"] == 1
+
+    admin = client.get(f"{PREFIX}/stats", headers=headers_for("org_admin"))
+    assert admin.status_code == 200
+    assert admin.json()["total"] == 3
+    assert admin.json()["by_kind"]["meeting"] == 2

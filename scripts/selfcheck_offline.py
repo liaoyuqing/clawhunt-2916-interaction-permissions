@@ -149,9 +149,9 @@ matrix = load_matrix()
 matrix_roles = matrix["roles"]
 matrix_endpoints = matrix["endpoints"]
 check("interaction.yaml exposes the seven IAM roles", set(matrix_roles) == set(ROLES))
-check("interaction.yaml declares eleven endpoints", len(matrix_endpoints) == 11)
+check("interaction.yaml declares twelve endpoints", len(matrix_endpoints) == 12)
 combinations = sum(len(endpoint["expected"]) for endpoint in matrix_endpoints)
-check("interaction.yaml declares 77 role x endpoint combinations", combinations == 77)
+check("interaction.yaml declares 84 role x endpoint combinations", combinations == 84)
 check(
     "every endpoint carries an expectation for every role",
     all(set(endpoint["expected"]) == set(matrix_roles) for endpoint in matrix_endpoints),

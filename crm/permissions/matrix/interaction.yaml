@@ -78,6 +78,12 @@ endpoints:
     permission: crm.interaction.read
     fixture: other_owner_same_site
     expected: {org_admin: 200, ops_manager: 200, account_manager: 200, sales: 200, viewer: 200, finance: 403, service: 403}
+  - name: stats
+    method: GET
+    path: /api/v1/interactions/stats
+    permission: crm.interaction.read
+    fixture: other_owner_same_site
+    expected: {org_admin: 200, ops_manager: 200, account_manager: 200, sales: 200, viewer: 200, finance: 403, service: 403}
   - name: detail
     method: GET
     path: /api/v1/interactions/{interaction_id}

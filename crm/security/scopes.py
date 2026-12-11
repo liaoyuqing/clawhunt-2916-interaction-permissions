@@ -26,23 +26,28 @@ from crm.security.permissions import Permission
 def apply_interaction_scope(query: Select, user: Principal) -> Select:
     """Restrict an Interaction query to the caller's organisation and sites.
 
+    The service rejection is the very first statement, before any predicate is
+    added: a service identity has no user_id and no site grant, so it must be
+    refused outright instead of being given a query that happens to return
+    nothing. An empty result would look like "no data" and hide the fact that
+    the caller had no authority to ask at all.
+
     Predicates in order: org_id == user.org_id and deleted_at IS NULL (always),
     then site_id IN user.site_ids unless the caller is all_sites; an empty site
     set compiles to false(), so "no sites" hides everything, not nothing.
 
     The site set itself comes from IAM only (resolve_site_scope); a gateway
     X-Sites declaration can narrow an org_admin to an explicit subset before
-    this runs, but it can never widen the grant. Service identities never read
-    interaction records and are rejected here as well as at the route layer.
+    this runs, but it can never widen the grant.
     """
 
-    # org_admin 是唯一的 all_sites 主体：跳过 site_id 谓词，但保留 org_id 与 deleted_at IS NULL，因此可见本组织内全部场地、不可见组织外任何场地。
     if user.is_service:
         raise Forbidden(
             "service identities cannot read interaction records",
             code="permission_denied",
             details={"required": Permission.READ.value},
         )
+    # org_admin 是唯一的 all_sites 主体：跳过 site_id 谓词，但保留 org_id 与 deleted_at IS NULL，因此可见本组织内全部场地、不可见组织外任何场地。
     query = query.where(Interaction.org_id == user.org_id)
     query = query.where(Interaction.deleted_at.is_(None))
     if not user.all_sites:

@@ -11,7 +11,7 @@ from sqlalchemy.dialects import postgresql
 
 from crm.api.deps import _verify_gateway_token
 from crm.config import ConfigError, Settings
-from crm.errors import ApiError, Unauthenticated
+from crm.errors import ApiError, Forbidden, Unauthenticated
 from crm.main import create_app
 from crm.models import Interaction
 from crm.security.identity import SiteGrant, parse_user_principal
@@ -80,11 +80,52 @@ def test_both_user_and_service_headers_are_rejected(client):
     assert "ambiguous" in response.json()["error"]["message"]
 
 
-def test_service_identity_cannot_read(client):
-    for path in (PREFIX, f"{PREFIX}/search?q=matrix", f"{PREFIX}/duplicates"):
+def test_service_identity_cannot_read(client, db_session):
+    from tests.helpers import insert_interaction
+
+    record = insert_interaction(db_session)
+    for path in (
+        PREFIX,
+        f"{PREFIX}/search?q=matrix",
+        f"{PREFIX}/duplicates",
+        f"{PREFIX}/stats",
+        f"{PREFIX}/timeline?contact_id={record.contact_id}",
+        f"{PREFIX}/{record.id}",
+        f"{PREFIX}/{record.id}/history",
+    ):
         response = client.get(path, headers=headers_for("service"))
-        assert response.status_code == 403
-        assert response.json()["error"]["code"] == "permission_denied"
+        assert response.status_code == 403, path
+        assert response.json()["error"]["code"] == "permission_denied", path
+
+
+def test_service_rejection_precedes_every_scope_predicate():
+    """The refusal is the first statement, so no query is ever built for it."""
+
+    from crm.security.identity import Principal
+    from crm.security.scopes import apply_interaction_scope
+
+    calls: list[str] = []
+
+    class SpySelect:
+        def __getattr__(self, name):
+            def record(*args, **kwargs):
+                calls.append(name)
+                return self
+
+            return record
+
+    service = Principal(
+        user_id=uuid.UUID("12345678-1234-4234-8234-123456789012"),
+        org_id=ORG_A,
+        roles=frozenset({"service"}),
+        site_ids=frozenset(),
+        all_sites=False,
+        permissions=frozenset(),
+        kind="service",
+    )
+    with pytest.raises(Forbidden):
+        apply_interaction_scope(SpySelect(), service)
+    assert calls == [], calls
 
 
 def test_gateway_mode_fails_closed_without_server_token():

@@ -5,7 +5,7 @@ application ``crm.main`` exposes, points ``crm.db`` at an in-memory SQLite
 database, creates the schema from the SQLAlchemy metadata and drives every
 route through starlette's TestClient. It runs
 
-* all 77 role/endpoint combinations declared in
+* all 84 role/endpoint combinations declared in
   ``crm/permissions/matrix/interaction.yaml``, asserting the expected status,
 * the acceptance scenarios: ownership (AC2), finance denial (AC4), search
   scope (AC3), bulk service-only, merge roles, org_admin site freedom, and the
@@ -173,7 +173,7 @@ def run_matrix(client, session) -> None:
     roles = list(matrix["roles"])
     endpoints = matrix["endpoints"]
     check(len(roles) == 7, f"expected 7 roles, found {len(roles)}")
-    check(len(endpoints) == 11, f"expected 11 endpoints, found {len(endpoints)}")
+    check(len(endpoints) == 12, f"expected 12 endpoints, found {len(endpoints)}")
     for endpoint in endpoints:
         for role in roles:
             reset(session)
@@ -190,7 +190,7 @@ def run_matrix(client, session) -> None:
                 body = response.json()
                 check(bool(body["error"]["code"]), f"{endpoint['name']}/{role}: no error code")
                 check(bool(body["error"]["request_id"]), f"{endpoint['name']}/{role}: no request id")
-    check(COMBOS == 77, f"expected 77 combinations, ran {COMBOS}")
+    check(COMBOS == 84, f"expected 84 combinations, ran {COMBOS}")
 
 
 def run_scenarios(client, session) -> None:
@@ -498,7 +498,7 @@ def main() -> int:
             )
 
             for label, runner in (
-                ("AC1 matrix: 7 roles x 11 endpoints", run_matrix),
+                ("AC1 matrix: 7 roles x 12 endpoints", run_matrix),
                 ("AC1 matrix: declared scenarios", run_scenarios),
                 ("AC2 ownership rule", run_ownership),
                 ("AC4 finance denied on every endpoint", run_finance_denial),

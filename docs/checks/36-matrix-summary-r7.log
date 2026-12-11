@@ -1,0 +1,13 @@
+roles=7 endpoints=12 combos=84
+GET    /api/v1/interactions                                 crm.interaction.read         5x2xx
+GET    /api/v1/interactions/search                          crm.interaction.read         5x2xx
+GET    /api/v1/interactions/timeline                        crm.interaction.read         5x2xx
+GET    /api/v1/interactions/duplicates                      crm.interaction.read         5x2xx
+GET    /api/v1/interactions/stats                           crm.interaction.read         5x2xx
+GET    /api/v1/interactions/{interaction_id}                crm.interaction.read         5x2xx
+GET    /api/v1/interactions/{interaction_id}/history        crm.interaction.read         5x2xx
+POST   /api/v1/interactions                                 crm.interaction.write        4x2xx
+PATCH  /api/v1/interactions/{interaction_id}                crm.interaction.write        2x2xx
+DELETE /api/v1/interactions/{interaction_id}                crm.interaction.write        2x2xx
+POST   /api/v1/interactions/bulk                            crm.interaction.bulk_write   1x2xx
+POST   /api/v1/interactions/merge                           crm.interaction.merge        2x2xx

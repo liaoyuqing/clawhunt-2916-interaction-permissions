@@ -15,6 +15,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from crm.config import get_settings
+from crm.constants import INTERACTION_KINDS
 from crm.errors import Forbidden, NotFound, Unprocessable
 from crm.models import Interaction, InteractionRevision, utcnow
 from crm.schemas import BulkInteractionRequest, InteractionCreate, InteractionUpdate, MergeRequest
@@ -169,6 +170,27 @@ def list_interactions(
         "total": int(total),
         "limit": limit,
         "offset": offset,
+    }
+
+
+def statistics(session: Session, user: Principal) -> dict[str, Any]:
+    """Counts per kind over the caller's scope; out-of-scope rows never appear.
+
+    The scope is applied first, so the totals are "what this caller may see",
+    not "what the organisation stores": a sales user in one site must not be
+    able to infer another site's volume from a count.
+    """
+
+    scoped = apply_interaction_scope(select(Interaction), user).subquery()
+    rows = session.execute(
+        select(scoped.c.kind, func.count()).group_by(scoped.c.kind)
+    ).all()
+    by_kind = {kind: int(count) for kind, count in rows}
+    for kind in INTERACTION_KINDS:
+        by_kind.setdefault(kind, 0)
+    return {
+        "total": sum(by_kind.values()),
+        "by_kind": dict(sorted(by_kind.items())),
     }
 
 

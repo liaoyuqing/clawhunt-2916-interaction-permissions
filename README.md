@@ -6,12 +6,12 @@
 
 | 能力 | 实现 |
 | --- | --- |
-| 权限矩阵 | [`crm/permissions/matrix/interaction.yaml`](crm/permissions/matrix/interaction.yaml)：7 个角色 × 11 个接口逐项期望状态码，另有 13 个跨角色场景 |
+| 权限矩阵 | [`crm/permissions/matrix/interaction.yaml`](crm/permissions/matrix/interaction.yaml)：7 个角色 × 12 个接口逐项期望状态码（84 组合），另有 13 个跨角色场景 |
 | 数据范围 | [`crm/security/scopes.py`](crm/security/scopes.py) 的 `apply_interaction_scope(query, user)`，接入详情 / 列表 / 检索 / 时间线 / 重复分组 / 历史 / 更新 / 删除 / 合并 |
 | 身份适配 | [`crm/security/identity.py`](crm/security/identity.py)：网关注入的 `X-User-*` 头（必须带 `X-Gateway-Token`），或 `X-Service-*` 机器身份；两者同时出现按 401 拒绝。两个密钥都用 `hmac.compare_digest` 常数时间比较 |
 | 审计 | 创建、更新、删除、批量、合并都写入 `crm_int.interaction_revision`，保留变更字段与快照 |
 | 数据库 | PostgreSQL 16，Alembic 迁移，隔离 schema `crm_int` |
-| 测试 | 180 个用例：77 个矩阵组合 + 13 个场景 + 范围/归属/批量/合并/身份/X-Sites 上界/空站点集合等边界用例；真连 PostgreSQL 16 运行。另有两个不连库的脚本：`scripts/offline_e2e.py`（264 项断言，含 77 组合的端到端 HTTP 复验）与 `scripts/selfcheck_offline.py`（47 项静态自检） |
+| 测试 | 189 个用例：84 个矩阵组合 + 13 个场景 + 范围/归属/批量/合并/身份/X-Sites 上界/空站点集合等边界用例；真连 PostgreSQL 16 运行。另有两个不连库的脚本：`scripts/offline_e2e.py`（277 项断言，含 84 组合的端到端 HTTP 复验）与 `scripts/selfcheck_offline.py`（47 项静态自检） |
 
 ## 角色与权限
 
@@ -37,11 +37,11 @@
 6. 范围外记录、跨组织记录、已删除记录、随机 UUID 均返回同一个 404 载荷（`interaction_not_found`），不区分“无权限”与“不存在”。
 7. 显式用 `site_id` 查询范围外场地、或向范围外场地写入，返回 403 `site_out_of_scope`，而不是空列表或静默成功。
 8. 关键字检索先套用同一范围查询，再匹配 `subject` / `minutes`；因此范围外记录及其 `snippet` 不会出现在结果中。
-9. 机器身份 `service` 不能走任何用户读取/写入路由，`apply_interaction_scope` 自身也会拒绝 service Principal，防止漏挂依赖时越权。
+9. 机器身份 `service` 不能走任何用户读取/写入路由：`apply_interaction_scope` 的**第一条语句**即拒绝 service Principal（早于任何谓词，避免用空结果掩盖越权），路由依赖再拒绝一次，防止漏挂依赖时越权。
 
 ## 接口
 
-前缀 `/api/v1/interactions`，共 11 个操作：
+前缀 `/api/v1/interactions`，共 12 个操作：
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
@@ -50,6 +50,7 @@
 | GET | `/api/v1/interactions/search?q=` | read | 关键字检索（2–100 字符），返回命中片段 |
 | GET | `/api/v1/interactions/timeline?contact_id=` | read | 联系人时间线 |
 | GET | `/api/v1/interactions/duplicates` | read | 重复分组，可选 contact/site/窗口分钟 |
+| GET | `/api/v1/interactions/stats` | read | 统计：按 kind 分组计数 + 总数，先套数据范围 |
 | POST | `/api/v1/interactions/bulk` | service | 批量创建，仅机器身份，最多 `INTERACTION_MAX_BULK_ITEMS` 条 |
 | POST | `/api/v1/interactions/merge` | merge | 合并，仅 `org_admin` / `ops_manager`，源记录软删除 |
 | GET | `/api/v1/interactions/{id}` | read | 详情 |
@@ -125,7 +126,7 @@ python scripts/offline_e2e.py    # 零外部依赖：内存 SQLite + 真实 Fast
 python -m pytest -q              # 需要 PostgreSQL 16，见下
 ```
 
-`scripts/offline_e2e.py` 用内存 SQLite（`StaticPool` 保持单一连接）建表、挂上真实 `crm.main:app`，通过 starlette `TestClient` 走完整 HTTP 栈：77 个角色×接口组合逐一比对 YAML 期望状态码，再跑归属（AC2）、`finance` 全 403（AC4）、检索范围与 snippet（AC3）、批量仅 service、合并仅 `org_admin`/`ops_manager`、`org_admin` 不受场地限制、空站点集合语义等场景，末行打印 `OFFLINE E2E OK (264 checks, 77 role-endpoint combos)`。模型层的 JSONB 列用 `JSON().with_variant(JSONB, "postgresql")` 做方言自适应，因此 SQLite 能建同样的表，而生产 DDL 与 Alembic 迁移不变。
+`scripts/offline_e2e.py` 用内存 SQLite（`StaticPool` 保持单一连接）建表、挂上真实 `crm.main:app`，通过 starlette `TestClient` 走完整 HTTP 栈：84 个角色×接口组合逐一比对 YAML 期望状态码，再跑归属（AC2）、`finance` 全 403（AC4）、检索范围与 snippet（AC3）、批量仅 service、合并仅 `org_admin`/`ops_manager`、`org_admin` 不受场地限制、空站点集合语义等场景，末行打印 `OFFLINE E2E OK (277 checks, 84 role-endpoint combos)`。模型层的 JSONB 列用 `JSON().with_variant(JSONB, "postgresql")` 做方言自适应，因此 SQLite 能建同样的表，而生产 DDL 与 Alembic 迁移不变。
 
 pytest 需要一个可清空的 PostgreSQL 16 数据库。`tests/conftest.py` 每次会话删除并重建 schema `crm_int`（同时清理 `public.alembic_version`，避免第二次运行误判迁移已到 head），再执行 `alembic upgrade head`。仓库自带 `docker compose` 片段可一条命令起库：
 
@@ -142,7 +143,7 @@ python -m pytest -q
 * YAML 矩阵每一行都由 pytest 参数化执行，并校验“矩阵组合数 = 角色数 × 接口数”，防止漏项。
 * AC2：`sales` 改/删自己 200/204、改/删他人 403 `owner_only`。
 * AC3：跨场地关键字命中时，结果中既无该记录 ID 也无其 snippet；用未加范围的原始计数做反向对照。
-* AC4：`finance` 对 11 个接口全部 403。
+* AC4：`finance` 对 12 个接口全部 403。
 * `org_admin` 不受场地限制；`service` 只能批量写；`viewer` 只读；跨组织/不存在返回同构 404。
 * 安全回归：带合法用户头但缺 `X-Gateway-Token` → 401；默认模式不接受头部身份；`APP_ENV=production` + `dev` 启动失败。
 * 常数时间比较：用记录型 `hmac.compare_digest` 桩证明前缀不同、后缀不同、等长首尾不同、全不同长度的令牌都只经过一次比较并产出同一条 `invalid gateway token`；缺失头在比较前即 401。
@@ -161,14 +162,14 @@ python scripts/selfcheck_offline.py
 
 ```text
 crm/
-  api/                 # 路由与依赖（11 个操作）
+  api/                 # 路由与依赖（12 个操作）
   permissions/         # 权限常量、YAML 加载器、矩阵
   security/            # 身份、权限、数据范围
   services/            # 业务逻辑与审计
   models.py            # Interaction / InteractionRevision
   main.py              # 应用、错误信封、request-id
 alembic/               # 迁移
-tests/                 # 180 个用例
+tests/                 # 189 个用例
 scripts/               # offline_e2e.py（SQLite 端到端）/ selfcheck_offline.py（静态自检），均不连库、不联网
 docs/checks/           # 原始运行日志
 ```
