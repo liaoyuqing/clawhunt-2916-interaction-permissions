@@ -1,0 +1,6 @@
+﻿# local run (round 10)  2026-12-11 14:16:32 +08:00
+# Python 3.11.9
+# cwd: repo-r10 source tree
+
+=== python -m compileall -q crm scripts tests ===
+compileall exit code: 0

@@ -27,10 +27,17 @@ def apply_interaction_scope(query: Select, user: Principal) -> Select:
     """Restrict an Interaction query to the caller's organisation and sites.
 
     The service rejection is the very first statement, before any predicate is
-    added: a service identity has no user_id and no site grant, so it must be
-    refused outright instead of being given a query that happens to return
-    nothing. An empty result would look like "no data" and hide the fact that
-    the caller had no authority to ask at all.
+    added: the permission matrix grants service crm.interaction.bulk_write only,
+    so a service identity must be refused outright instead of being given a
+    query that happens to return nothing. An empty result would look like "no
+    data" and hide the fact that the caller had no authority to ask at all.
+
+    INTERACTION_SERVICE_READ_ENABLED is the single deployment opt-in that gives
+    a synchronisation account crm.interaction.read. When it is on, the service
+    principal falls through to the same org and site predicates as everyone
+    else, so it still sees its own organisation only; the write routes stay
+    closed because they require crm.interaction.write, which service never
+    holds.
 
     Predicates in order: org_id == user.org_id and deleted_at IS NULL (always),
     then site_id IN user.site_ids unless the caller is all_sites; an empty site
@@ -41,7 +48,7 @@ def apply_interaction_scope(query: Select, user: Principal) -> Select:
     this runs, but it can never widen the grant.
     """
 
-    if user.is_service:
+    if user.is_service and not user.can(Permission.READ):
         raise Forbidden(
             "service identities cannot read interaction records",
             code="permission_denied",

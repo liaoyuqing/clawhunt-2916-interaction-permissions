@@ -24,6 +24,23 @@ def _positive_int(name: str, default: int) -> int:
     return value
 
 
+def _flag(name: str, default: bool) -> bool:
+    """Parse a boolean switch; an unrecognised value is a startup error.
+
+    Read permissions are never inferred from a typo: "ture" must stop the
+    process instead of quietly keeping the closed default.
+    """
+
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise ConfigError(f"{name} must be true or false")
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str
@@ -31,6 +48,7 @@ class Settings:
     app_env: str = ""
     gateway_token: str = ""
     service_token: str = ""
+    service_read_enabled: bool = False
     max_bulk_items: int = 100
     duplicate_window_minutes: int = 1440
     max_page_size: int = 100
@@ -62,6 +80,11 @@ class Settings:
             app_env=app_env,
             gateway_token=gateway_token,
             service_token=os.environ.get("INTERACTION_SERVICE_TOKEN", ""),
+            # The permission matrix grants service bulk_write only, so reading
+            # interaction records is denied by default. A deployment that runs a
+            # read-capable synchronisation account opts in explicitly here; the
+            # organisation predicate still applies when it does.
+            service_read_enabled=_flag("INTERACTION_SERVICE_READ_ENABLED", False),
             max_bulk_items=_positive_int("INTERACTION_MAX_BULK_ITEMS", 100),
             duplicate_window_minutes=_positive_int("INTERACTION_DUPLICATE_WINDOW_MINUTES", 1440),
             max_page_size=_positive_int("INTERACTION_MAX_PAGE_SIZE", 100),

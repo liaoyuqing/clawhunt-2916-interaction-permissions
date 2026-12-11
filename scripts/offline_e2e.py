@@ -44,6 +44,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from crm import db as db_module  # noqa: E402
+from crm.config import get_settings  # noqa: E402
 from crm.models import Base, Interaction, InteractionRevision  # noqa: E402
 from crm.permissions.loader import load_matrix  # noqa: E402
 from crm.security import identity  # noqa: E402
@@ -355,6 +356,57 @@ def run_bulk(client, session) -> None:
     check(error_code(over) == "bulk_limit_exceeded", f"expected bulk_limit_exceeded, got {error_code(over)}")
 
 
+def run_service_read_switch(client, session) -> None:
+    """Service reads are closed by default and org-bound when opened.
+
+    The permission matrix grants service bulk_write only, so the read routes
+    answer 403 permission_denied. INTERACTION_SERVICE_READ_ENABLED is the one
+    deployment override: it adds crm.interaction.read, and the organisation
+    predicate still decides what is visible. Writes stay closed because they
+    require crm.interaction.write, which service never holds.
+    """
+
+    reset(session)
+    mine = insert_interaction(session, owner=OTHER_USER, site=SITE_A1)
+    foreign = insert_interaction(session, owner=OTHER_USER, org=ORG_B, site=SITE_B1)
+
+    closed = client.get(PREFIX, headers=headers_for("service"))
+    check(status(closed) == 403, f"service read with the switch off: {status(closed)} {closed.text}")
+    check(
+        error_code(closed) == "permission_denied",
+        f"service read must be permission_denied, got {error_code(closed)}",
+    )
+
+    os.environ["INTERACTION_SERVICE_READ_ENABLED"] = "true"
+    get_settings.cache_clear()
+    try:
+        opened = client.get(PREFIX, headers=headers_for("service"))
+        check(status(opened) == 200, f"service read with the switch on: {status(opened)} {opened.text}")
+        check(
+            {item["id"] for item in opened.json()["items"]} == {str(mine.id)},
+            "service read must stay inside its own organisation",
+        )
+        cross = client.get(f"{PREFIX}/{foreign.id}", headers=headers_for("service"))
+        check(status(cross) == 404, f"service cross-org detail: {status(cross)}")
+        check(
+            error_code(cross) == "interaction_not_found",
+            f"service cross-org detail must be interaction_not_found, got {error_code(cross)}",
+        )
+        blocked = client.patch(
+            f"{PREFIX}/{mine.id}",
+            headers=headers_for("service"),
+            json={"subject": "opened by service"},
+        )
+        check(status(blocked) == 403, f"service read must not become write: {status(blocked)}")
+        check(
+            error_code(blocked) == "permission_denied",
+            f"service write must stay permission_denied, got {error_code(blocked)}",
+        )
+    finally:
+        os.environ.pop("INTERACTION_SERVICE_READ_ENABLED", None)
+        get_settings.cache_clear()
+
+
 def run_merge(client, session) -> None:
     """Merge is org_admin and ops_manager only; everyone else is 403."""
 
@@ -504,6 +556,7 @@ def main() -> int:
                 ("AC4 finance denied on every endpoint", run_finance_denial),
                 ("AC3 search scope and snippets", run_search_scope),
                 ("bulk writes are service only", run_bulk),
+                ("service read switch: off 403, on org-bound 200", run_service_read_switch),
                 ("merge is org_admin / ops_manager only", run_merge),
                 ("site scope and X-Sites upper bound", run_site_scope),
                 ("empty site set: reads 200+0, detail 404", run_empty_site_set),

@@ -203,6 +203,7 @@ def parse_service_principal(
     org_id: str | None,
     service_token: str | None,
     expected_token: str,
+    read_enabled: bool = False,
 ) -> Principal:
     if service_id is None or not service_id.strip():
         raise Unauthenticated(f"missing {HEADER_SERVICE_ID}")
@@ -212,13 +213,22 @@ def parse_service_principal(
         raise Unauthenticated("invalid service token")
     if not constant_time_equals(service_token, expected_token):
         raise Unauthenticated("invalid service token")
+    # The permission matrix grants service bulk_write only, so reading is denied
+    # by default. read_enabled is the deployment opt-in for a read-capable
+    # synchronisation account: the principal then holds crm.interaction.read and
+    # is organisation-wide, but still bound to its own org by the scope helper,
+    # and the write routes keep requiring crm.interaction.write, which the
+    # service role never holds.
+    permissions = permissions_for_roles({ROLE_SERVICE})
+    if read_enabled:
+        permissions = permissions | frozenset({Permission.READ})
     return Principal(
         user_id=_parse_uuid(service_id, HEADER_SERVICE_ID),
         org_id=_parse_uuid(org_id, HEADER_ORG_ID),
         roles=frozenset({ROLE_SERVICE}),
         site_ids=frozenset(),
-        all_sites=False,
-        permissions=permissions_for_roles({ROLE_SERVICE}),
+        all_sites=read_enabled,
+        permissions=permissions,
         kind="service",
     )
 
@@ -242,5 +252,6 @@ def authenticate(
             org_id=org_id,
             service_token=service_token,
             expected_token=settings.service_token,
+            read_enabled=settings.service_read_enabled,
         )
     return parse_user_principal(user_id=user_id, org_id=org_id, roles=roles)

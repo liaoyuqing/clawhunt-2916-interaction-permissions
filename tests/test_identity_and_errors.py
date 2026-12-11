@@ -17,7 +17,17 @@ from crm.main import create_app
 from crm.models import Interaction
 from crm.security.identity import SiteGrant, parse_user_principal
 from crm.security.scopes import apply_interaction_scope
-from tests.helpers import CONTACT_1, ORG_A, SITE_A1, SITE_A2, SITE_B1, USERS, headers_for
+from tests.helpers import (
+    CONTACT_1,
+    ORG_A,
+    ORG_B,
+    OTHER_USER,
+    SITE_A1,
+    SITE_A2,
+    SITE_B1,
+    USERS,
+    headers_for,
+)
 
 PREFIX = "/api/v1/interactions"
 
@@ -127,6 +137,70 @@ def test_service_rejection_precedes_every_scope_predicate():
     with pytest.raises(Forbidden):
         apply_interaction_scope(SpySelect(), service)
     assert calls == [], calls
+
+
+def test_service_read_switch_is_off_by_default(monkeypatch, fresh_settings):
+    """Reading is denied unless a deployment opts in, and the matrix stays closed."""
+
+    from crm.permissions.loader import load_matrix
+    from crm.security.permissions import ROLE_PERMISSIONS, Permission
+
+    monkeypatch.delenv("INTERACTION_SERVICE_READ_ENABLED", raising=False)
+    assert Settings.from_env().service_read_enabled is False
+    # The switch is a deployment-time override; the declared contract still says
+    # service has bulk_write only, so a regression cannot hide in the YAML.
+    assert "crm.interaction.read" not in load_matrix()["roles"]["service"]["permissions"]
+    assert Permission.READ not in ROLE_PERMISSIONS["service"]
+
+
+def test_unknown_service_read_switch_value_stops_startup(monkeypatch, fresh_settings):
+    """A typo must fail closed instead of silently keeping the open path."""
+
+    monkeypatch.setenv("INTERACTION_SERVICE_READ_ENABLED", "ture")
+    with pytest.raises(ConfigError) as caught:
+        Settings.from_env()
+    assert "INTERACTION_SERVICE_READ_ENABLED" in str(caught.value)
+
+
+def test_service_with_read_enabled_sees_its_own_org_only(
+    monkeypatch, fresh_settings, client, db_session
+):
+    """Opening read makes service an org-bound reader, never a writer."""
+
+    from crm.config import get_settings
+    from tests.helpers import insert_interaction
+
+    mine = insert_interaction(db_session, owner=OTHER_USER, site=SITE_A1)
+    foreign = insert_interaction(db_session, owner=OTHER_USER, org=ORG_B, site=SITE_B1)
+    service_headers = headers_for("service")
+
+    # Closed by default: the matrix grants bulk_write only.
+    closed = client.get(PREFIX, headers=service_headers)
+    assert closed.status_code == 403
+    assert closed.json()["error"]["code"] == "permission_denied"
+
+    # The switch is read per request, so no restart and no matrix edit is needed.
+    monkeypatch.setenv("INTERACTION_SERVICE_READ_ENABLED", "true")
+    get_settings.cache_clear()
+
+    listed = client.get(PREFIX, headers=service_headers)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["total"] == 1
+    assert [item["id"] for item in listed.json()["items"]] == [str(mine.id)]
+
+    cross = client.get(f"{PREFIX}/{foreign.id}", headers=service_headers)
+    assert cross.status_code == 404
+    assert cross.json()["error"]["code"] == "interaction_not_found"
+
+    # Read is the only thing the switch adds: update still needs
+    # crm.interaction.write, which the service role never holds.
+    write = client.patch(
+        f"{PREFIX}/{mine.id}",
+        headers=service_headers,
+        json={"subject": "opened by service"},
+    )
+    assert write.status_code == 403
+    assert write.json()["error"]["code"] == "permission_denied"
 
 
 def test_gateway_mode_fails_closed_without_server_token():
