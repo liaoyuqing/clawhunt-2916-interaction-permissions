@@ -1,0 +1,12 @@
+# 58 - pytest on PostgreSQL 16 (round 13)
+# Python 3.11.9
+# cwd: repo-r12 source tree
+# PostgreSQL 16.16 (direct connection), database vf_2916_check, schema crm_int
+# command: INTERACTION_DATABASE_URL='postgresql+psycopg://postgres:***@DB_HOST:5433/vf_2916_check' python -m pytest -q
+# exit: 0
+
+........................................................................ [ 36%]
+........................................................................ [ 73%]
+.....................................................                    [100%]
+197 passed in 83.86s (0:01:23)
+exit code: 0

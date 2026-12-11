@@ -37,7 +37,7 @@
 | --- | --- | --- |
 | `INTERACTION_SERVICE_READ_ENABLED` | `false` | `true` 时 service 身份获得 `crm.interaction.read`，范围固定为本组织全部场地（组织级只读同步身份），跨组织仍 404；写路由仍要求 `crm.interaction.write`，service 不持有，因此改/删/建仍 403。矩阵 YAML 不随开关变化，默认口径不变 |
 
-开关在 `crm.config.Settings` 解析，只接受 `true/false/1/0/yes/no/on/off`（忽略大小写与首尾空白）；**只有变量未设置时才用默认 `false`**，显式留空（`INTERACTION_SERVICE_READ_ENABLED=`）或写错（如 `ture`）都直接 `ConfigError` 启动失败，不静默放行。
+开关在 `crm.config.Settings` 解析，只接受 `true/false/1/0/yes/no/on/off`（忽略大小写与首尾空白）；**只有变量未设置时才用默认 `false`**，显式留空（`INTERACTION_SERVICE_READ_ENABLED=`）或写错（如 `ture`）都直接 `ConfigError` 启动失败，不静默放行。可单独复核：`python scripts/flag_behavior.py`（原始输出 `docs/checks/55-flag-fail-closed.log`）。
 
 ## 数据范围规则
 
@@ -171,7 +171,7 @@ python -m pytest -q
 
 `scripts/run_pytest.py` 是同一条命令的包装：它用 `INTERACTION_DATABASE_URL`，或 `PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`（默认值即上面 compose 发布的回环地址、5432、postgres、postgres）组装 DSN，再执行 `pytest -q`；`INTERACTION_IDENTITY_MODE` 默认取 `dev`（仅本机联调）。
 
-最近一次本机结果：`197 passed`（PostgreSQL 16.16，schema `crm_int`；原始输出见 `docs/checks/49-pytest-r12-pg16.log`，退出码 0）。历史原始输出见 [`docs/checks/`](docs/checks/)；其中 `docs/checks/53-anon-codeload-r12.log` 是把匿名 codeload 归档解包后重跑三个脚本的原始输出（selfcheck 48 checks、offline e2e 289 checks / 84 combos、pytest 197 passed），`docs/checks/54-alembic-cycle-r12.log` 是 `upgrade head → current → downgrade base → upgrade head` 全循环的原始输出（每步退出码 0）。
+最近一次本机结果：`197 passed`（PostgreSQL 16.16，schema `crm_int`；原始输出见 `docs/checks/58-pytest-r13-pg16.log`，退出码 0）。历史原始输出见 [`docs/checks/`](docs/checks/)；其中 `docs/checks/53-anon-codeload-r12.log` 是把匿名 codeload 归档解包后重跑三个脚本的原始输出（selfcheck 48 checks、offline e2e 289 checks / 84 combos、pytest 197 passed），`docs/checks/54-alembic-cycle-r12.log` 是 `upgrade head → current → downgrade base → upgrade head` 全循环的原始输出（每步退出码 0）。
 
 覆盖重点：
 

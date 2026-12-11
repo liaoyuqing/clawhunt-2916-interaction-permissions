@@ -1,0 +1,11 @@
+# 55 - fail-closed behaviour of INTERACTION_SERVICE_READ_ENABLED (round 13)
+# command: python scripts/flag_behavior.py
+# exit: 0
+
+unset    <unset> -> service_read_enabled=False
+blank    '' -> ConfigError: INTERACTION_SERVICE_READ_ENABLED must be one of true/false/1/0/yes/no/on/off, got ''
+spaces   '   ' -> ConfigError: INTERACTION_SERVICE_READ_ENABLED must be one of true/false/1/0/yes/no/on/off, got '   '
+tab      '\t' -> ConfigError: INTERACTION_SERVICE_READ_ENABLED must be one of true/false/1/0/yes/no/on/off, got '\t'
+invalid  'ture' -> ConfigError: INTERACTION_SERVICE_READ_ENABLED must be one of true/false/1/0/yes/no/on/off, got 'ture'
+true     'true' -> service_read_enabled=True
+RESULT: unset=false blank=ConfigError spaces=ConfigError tab=ConfigError invalid=ConfigError true=true
