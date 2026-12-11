@@ -1,0 +1,33 @@
+# 59 - query-level scope assertions (round 13)
+# purpose: prove the org/site predicates are in the SQL sent to PostgreSQL,
+#          not applied after the rows were fetched and serialised.
+# Python 3.11.9
+# PostgreSQL 16.16 (direct connection), database vf_2916_check, schema crm_int
+# command: python -m pytest tests/test_query_scope.py -v
+# exit: 0
+
+collecting ... collected 5 items
+
+tests/test_query_scope.py::test_timeline_and_duplicates_also_require_the_contact_predicate PASSED [ 20%]
+tests/test_query_scope.py::test_scope_predicates_are_in_the_sql_not_a_post_filter[list] PASSED [ 40%]
+tests/test_query_scope.py::test_scope_predicates_are_in_the_sql_not_a_post_filter[timeline] PASSED [ 60%]
+tests/test_query_scope.py::test_scope_predicates_are_in_the_sql_not_a_post_filter[duplicates] PASSED [ 80%]
+tests/test_query_scope.py::test_scope_predicates_are_in_the_sql_not_a_post_filter[search] PASSED [100%]
+
+5 passed in 6.79s
+exit code: 0
+
+# assertions exercised (tests/test_query_scope.py):
+#   selects = [sql for sql in statements if sql.lower().startswith('select') and 'crm_int.interaction ' in sql.lower()]
+#   assert 'org_id' in lowered
+#   assert 'site_id in' in lowered
+#   assert '1=1' not in lowered
+#   only out-of-scope rows seeded -> list/timeline/search total == 0, duplicates total_groups == 0
+
+# command: python -m pytest -q
+# exit: 0
+
+........................................................................ [ 35%]
+........................................................................ [ 71%]
+..........................................................               [100%]
+202 passed in 91.19s (0:01:31)
