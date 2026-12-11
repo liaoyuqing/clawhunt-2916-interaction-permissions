@@ -1,0 +1,15 @@
+# docs/checks/39-pytest-r8-round2.log
+Round 8 evidence: independent second run of the same suite against the same database.
+The session fixture drops and rebuilds schema crm_int before every run.
+run at: 2026-12-11 11:15:05 中国标准时间
+
+```
+........................................................................ [ 37%]
+........................................................................ [ 75%]
+...............................................                          [100%]
+191 passed in 27.85s
+[run_pytest] database=postgresql+psycopg://postgres@127.0.0.1:5432/postgres
+[run_pytest] identity_mode=dev
+```
+
+exit code: 0

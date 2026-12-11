@@ -336,7 +336,12 @@ def settings_from_env(**overrides) -> Settings:
 
 check(
     "identity mode defaults to gateway",
-    settings_from_env().identity_mode == "gateway",
+    settings_from_env(INTERACTION_GATEWAY_TOKEN="gateway-secret").identity_mode
+    == "gateway",
+)
+check(
+    "gateway mode refuses to start without a configured token",
+    raises_config_error(lambda: settings_from_env()),
 )
 check(
     "production refuses header-only development mode",

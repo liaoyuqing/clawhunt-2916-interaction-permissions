@@ -1,0 +1,16 @@
+# docs/checks/38-pytest-r8-local-pg16.log
+Round 8 evidence: the pytest suite against a local PostgreSQL 16 instance.
+Windows, CPython 3.11.16, PostgreSQL 16.4 on 127.0.0.1:5432 (trust auth), schema crm_int.
+scripts/run_pytest.py prints the DSN it used and then runs pytest -q.
+run at: 2026-12-11 11:14:35 中国标准时间
+
+```
+........................................................................ [ 37%]
+........................................................................ [ 75%]
+...............................................                          [100%]
+191 passed in 12.65s
+[run_pytest] database=postgresql+psycopg://postgres@127.0.0.1:5432/postgres
+[run_pytest] identity_mode=dev
+```
+
+exit code: 0

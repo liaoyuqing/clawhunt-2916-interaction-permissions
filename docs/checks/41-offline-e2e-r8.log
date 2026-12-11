@@ -1,0 +1,18 @@
+# docs/checks/41-offline-e2e-r8.log
+Round 8 evidence: the offline end-to-end check over an in-memory SQLite database.
+run at: 2026-12-11 11:15:44 中国标准时间
+
+```
+[ok] AC1 matrix: 7 roles x 12 endpoints (163 checks)
+[ok] AC1 matrix: declared scenarios (22 checks)
+[ok] AC2 ownership rule (8 checks)
+[ok] AC4 finance denied on every endpoint (24 checks)
+[ok] AC3 search scope and snippets (10 checks)
+[ok] bulk writes are service only (7 checks)
+[ok] merge is org_admin / ops_manager only (11 checks)
+[ok] site scope and X-Sites upper bound (14 checks)
+[ok] empty site set: reads 200+0, detail 404 (14 checks)
+OFFLINE E2E OK (277 checks, 84 role-endpoint combos)
+```
+
+exit code: 0

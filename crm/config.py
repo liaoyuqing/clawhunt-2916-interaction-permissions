@@ -50,11 +50,17 @@ class Settings:
             raise ConfigError(
                 "INTERACTION_IDENTITY_MODE=dev is refused when APP_ENV=production"
             )
+        # The gateway token is the only thing that separates a trusted gateway
+        # from a caller that made the headers up. Gateway mode therefore
+        # refuses to start without one instead of trusting every request.
+        gateway_token = os.environ.get("INTERACTION_GATEWAY_TOKEN", "").strip()
+        if identity_mode == "gateway" and not gateway_token:
+            raise ConfigError("INTERACTION_GATEWAY_TOKEN is not set")
         return cls(
             database_url=database_url,
             identity_mode=identity_mode,
             app_env=app_env,
-            gateway_token=os.environ.get("INTERACTION_GATEWAY_TOKEN", ""),
+            gateway_token=gateway_token,
             service_token=os.environ.get("INTERACTION_SERVICE_TOKEN", ""),
             max_bulk_items=_positive_int("INTERACTION_MAX_BULK_ITEMS", 100),
             duplicate_window_minutes=_positive_int("INTERACTION_DUPLICATE_WINDOW_MINUTES", 1440),

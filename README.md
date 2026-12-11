@@ -11,7 +11,7 @@
 | 身份适配 | [`crm/security/identity.py`](crm/security/identity.py)：网关注入的 `X-User-*` 头（必须带 `X-Gateway-Token`），或 `X-Service-*` 机器身份；两者同时出现按 401 拒绝。两个密钥都用 `hmac.compare_digest` 常数时间比较 |
 | 审计 | 创建、更新、删除、批量、合并都写入 `crm_int.interaction_revision`，保留变更字段与快照 |
 | 数据库 | PostgreSQL 16，Alembic 迁移，隔离 schema `crm_int` |
-| 测试 | 189 个用例：84 个矩阵组合 + 13 个场景 + 范围/归属/批量/合并/身份/X-Sites 上界/空站点集合等边界用例；真连 PostgreSQL 16 运行。另有两个不连库的脚本：`scripts/offline_e2e.py`（277 项断言，含 84 组合的端到端 HTTP 复验）与 `scripts/selfcheck_offline.py`（47 项静态自检） |
+| 测试 | 191 个用例：84 个矩阵组合 + 13 个场景 + 范围/归属/批量/合并/身份/X-Sites 上界/空站点集合等边界用例；真连 PostgreSQL 16 运行。另有两个不连库的脚本：`scripts/offline_e2e.py`（277 项断言，含 84 组合的端到端 HTTP 复验）与 `scripts/selfcheck_offline.py`（48 项静态自检） |
 
 ## 角色与权限
 
@@ -82,7 +82,7 @@ alembic upgrade head
 uvicorn crm.main:app --host 127.0.0.1 --port 8000
 ```
 
-`dev` 模式只接受头部身份，供本机联调；服务端默认是 `gateway`，且 `APP_ENV=production` 时 `dev` 会在启动阶段被拒绝。生产必须使用网关模式：
+`dev` 模式只接受头部身份，供本机联调；服务端默认是 `gateway`，`APP_ENV=production` 时 `dev` 会在启动阶段被拒绝，`gateway` 模式缺少 `INTERACTION_GATEWAY_TOKEN` 同样启动失败——两种模式都失败关闭。生产必须使用网关模式并配置令牌：
 
 ```bash
 export APP_ENV=production
@@ -98,7 +98,7 @@ export INTERACTION_SERVICE_TOKEN='<service secret from your secret manager>'
 | `INTERACTION_DATABASE_URL` | 是 | — | SQLAlchemy URL；密码走密钥管理或 `PGPASSWORD` |
 | `APP_ENV` | 否 | 空 | 设为 `production` 时拒绝 `dev` 身份模式；生产必须显式设置 |
 | `INTERACTION_IDENTITY_MODE` | 否 | `gateway` | 默认 `gateway`，校验 `X-Gateway-Token`；`dev` 仅本机联调，且 `APP_ENV=production` 时启动失败 |
-| `INTERACTION_GATEWAY_TOKEN` | gateway 模式 | 空 | 空值启动失败（`ConfigError`）；运行时以 `hmac.compare_digest` 比较，缺失/错误一律 401 |
+| `INTERACTION_GATEWAY_TOKEN` | gateway 模式 | 空 | 只从环境变量读取，仓库内无字面量；gateway 模式下**未配置则启动失败**（`ConfigError`，失败关闭）；运行时以 `hmac.compare_digest` 比较，缺失/错误一律 401 |
 | `INTERACTION_SERVICE_TOKEN` | 使用批量接口时 | 空 | 常数时间比较；空值失败关闭 |
 | `INTERACTION_MAX_BULK_ITEMS` | 否 | 100 | 批量上限，超出 422 `bulk_limit_exceeded` |
 | `INTERACTION_DUPLICATE_WINDOW_MINUTES` | 否 | 1440 | 重复分组默认窗口 |
@@ -119,11 +119,12 @@ curl -s http://127.0.0.1:8000/api/v1/interactions \
 
 ## 测试
 
-两条命令，第一条零外部依赖，第二条需要 PostgreSQL 16：
+三条命令：第一条零外部依赖，后两条需要 PostgreSQL 16：
 
 ```bash
 python scripts/offline_e2e.py    # 零外部依赖：内存 SQLite + 真实 FastAPI app + TestClient
-python -m pytest -q              # 需要 PostgreSQL 16，见下
+docker compose up -d --wait postgres
+python scripts/run_pytest.py     # 需要 PostgreSQL 16，见下
 ```
 
 `scripts/offline_e2e.py` 用内存 SQLite（`StaticPool` 保持单一连接）建表、挂上真实 `crm.main:app`，通过 starlette `TestClient` 走完整 HTTP 栈：84 个角色×接口组合逐一比对 YAML 期望状态码，再跑归属（AC2）、`finance` 全 403（AC4）、检索范围与 snippet（AC3）、批量仅 service、合并仅 `org_admin`/`ops_manager`、`org_admin` 不受场地限制、空站点集合语义等场景，末行打印 `OFFLINE E2E OK (277 checks, 84 role-endpoint combos)`。模型层的 JSONB 列用 `JSON().with_variant(JSONB, "postgresql")` 做方言自适应，因此 SQLite 能建同样的表，而生产 DDL 与 Alembic 迁移不变。
@@ -136,7 +137,9 @@ export INTERACTION_TEST_DATABASE_URL='postgresql+psycopg://postgres@127.0.0.1:54
 python -m pytest -q
 ```
 
-最近一次本机结果：`180 passed`（PostgreSQL 16.16，schema `crm_int`）。原始输出、两轮独立运行日志与匿名 codeload 解包重跑见 [`docs/checks/`](docs/checks/)；本轮离线端到端复验见 `docs/checks/26-offline-e2e.log` 与 `docs/checks/27-offline-e2e-clean-clone.log`。
+`scripts/run_pytest.py` 是同一条命令的包装：它用 `INTERACTION_DATABASE_URL`，或 `PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`（默认值即上面 compose 发布的回环地址、5432、postgres、postgres）组装 DSN，再执行 `pytest -q`；`INTERACTION_IDENTITY_MODE` 默认取 `dev`（仅本机联调）。
+
+最近一次本机结果：`191 passed`（PostgreSQL 16，schema `crm_int`；两轮独立运行的原始输出见 `docs/checks/38-pytest-r8-local-pg16.log` 与 `docs/checks/39-pytest-r8-round2.log`，退出码均为 0）。历史原始输出与匿名 codeload 解包重跑见 [`docs/checks/`](docs/checks/)。
 
 覆盖重点：
 
@@ -145,7 +148,7 @@ python -m pytest -q
 * AC3：跨场地关键字命中时，结果中既无该记录 ID 也无其 snippet；用未加范围的原始计数做反向对照。
 * AC4：`finance` 对 12 个接口全部 403。
 * `org_admin` 不受场地限制；`service` 只能批量写；`viewer` 只读；跨组织/不存在返回同构 404。
-* 安全回归：带合法用户头但缺 `X-Gateway-Token` → 401；默认模式不接受头部身份；`APP_ENV=production` + `dev` 启动失败。
+* 安全回归：带合法用户头但缺 `X-Gateway-Token` → 401；默认模式不接受头部身份；`APP_ENV=production` + `dev` 启动失败；gateway 模式未配置 `INTERACTION_GATEWAY_TOKEN` 时启动失败（不静默信任任何请求头）。
 * 常数时间比较：用记录型 `hmac.compare_digest` 桩证明前缀不同、后缀不同、等长首尾不同、全不同长度的令牌都只经过一次比较并产出同一条 `invalid gateway token`；缺失头在比较前即 401。
 * `X-Sites` 上界：`tests/test_sites_upper_bound.py` 参数化覆盖 2 个合法收窄、7 个越界声明（跨组织场地、混入合法场地的越界、`*`、纯文本、非 UUID、未授权的随机场地、形式合法但未下发）、200 条超长声明，以及跨组织调用方与 service 身份。
 * 空站点集合语义：3 个空声明（`""`、`" , "`、`",,,"`）对读路径返回 200 + 0 条，详情与历史返回 404 `interaction_not_found`；受场地约束角色不会因为“没有场地”被升级成 403。
@@ -155,7 +158,7 @@ python -m pytest -q
 ```bash
 python scripts/selfcheck_offline.py
 # ...
-# OFFLINE SELF-CHECK OK (47 checks)
+# OFFLINE SELF-CHECK OK (48 checks)
 ```
 
 ## 目录
@@ -169,8 +172,8 @@ crm/
   models.py            # Interaction / InteractionRevision
   main.py              # 应用、错误信封、request-id
 alembic/               # 迁移
-tests/                 # 189 个用例
-scripts/               # offline_e2e.py（SQLite 端到端）/ selfcheck_offline.py（静态自检），均不连库、不联网
+tests/                 # 191 个用例
+scripts/               # offline_e2e.py（SQLite 端到端）/ selfcheck_offline.py（静态自检），均不连库、不联网；run_pytest.py 连 PostgreSQL 16 跑 pytest
 docs/checks/           # 原始运行日志
 ```
 

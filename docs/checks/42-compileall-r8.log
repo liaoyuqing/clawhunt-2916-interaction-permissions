@@ -1,0 +1,9 @@
+# docs/checks/42-compileall-r8.log
+Round 8 evidence: byte-compile of the shipped sources.
+run at: 2026-12-11 11:16:24 中国标准时间
+
+```
+(no output: every module compiled)
+```
+
+exit code: 0

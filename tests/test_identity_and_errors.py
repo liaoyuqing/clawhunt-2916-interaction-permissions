@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 
 import pytest
@@ -170,11 +171,42 @@ def test_dev_headers_mode_is_off_by_default(monkeypatch, fresh_settings):
     monkeypatch.delenv("INTERACTION_IDENTITY_MODE", raising=False)
     monkeypatch.delenv("INTERACTION_GATEWAY_TOKEN", raising=False)
 
+    # The default mode is gateway, and gateway mode refuses to start without a
+    # configured token: a caller-supplied X-User-* header can never be trusted.
+    with pytest.raises(ConfigError):
+        with TestClient(create_app()):
+            pass
+
+    monkeypatch.setenv("INTERACTION_GATEWAY_TOKEN", "gateway-secret")
     with TestClient(create_app()) as default_client:
         response = default_client.get(PREFIX, headers=headers_for("sales"))
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "unauthenticated"
     assert "X-Gateway-Token" in response.json()["error"]["message"]
+
+
+def test_gateway_mode_refuses_to_start_without_a_configured_token(
+    monkeypatch, fresh_settings
+):
+    """No token in the environment means no server, not an open door."""
+
+    monkeypatch.setenv("INTERACTION_IDENTITY_MODE", "gateway")
+    monkeypatch.delenv("INTERACTION_GATEWAY_TOKEN", raising=False)
+    monkeypatch.setenv("INTERACTION_DATABASE_URL", "postgresql+psycopg://unused")
+
+    with pytest.raises(ConfigError) as caught:
+        Settings.from_env()
+    assert "INTERACTION_GATEWAY_TOKEN" in str(caught.value)
+
+
+def test_gateway_mode_starts_when_a_token_is_configured(monkeypatch, fresh_settings):
+    monkeypatch.setenv("INTERACTION_IDENTITY_MODE", "gateway")
+    monkeypatch.setenv("INTERACTION_GATEWAY_TOKEN", "gateway-secret")
+    monkeypatch.setenv("INTERACTION_DATABASE_URL", "postgresql+psycopg://unused")
+
+    settings = Settings.from_env()
+    assert settings.gateway_token == "gateway-secret"
+    assert settings.service_token == os.environ.get("INTERACTION_SERVICE_TOKEN", "")
 
 
 def test_production_refuses_dev_headers_mode(monkeypatch, fresh_settings):
